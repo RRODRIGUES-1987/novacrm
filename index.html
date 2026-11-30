@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1453';
+const APP_VERSION='v1.0.1454';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -51296,6 +51296,7 @@ function rWmsIntegracoes(){   // v1.0.1216: mesmo cartão da integração do e-c
       +'<div style="font-size:13px;color:var(--text3);margin-top:6px">Última sync: '+(cfg.ult_sync?new Date(cfg.ult_sync).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—')+' · Pedidos na fila: '+naFila+' · '
       +(pausada?'<span>pausada</span>':(ok&&cfg.ult_sync?'<span style="color:var(--green-text)">Conexão OK ✓</span>':(res.erro?'<span style="color:var(--red-text)">'+ecomEsc(String(res.erro).split(':')[0])+'</span>':'<span>aguardando a primeira sincronização</span>')))+'</div>'
       +(!ok&&res.erro?'<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--red-bg);color:var(--red-text);font-size:12px">'+ecomEsc(res.erro)+'</div>':'')
+      +wiCiapHtml(g)
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" onclick="wiSync(\''+g.id+'\',this)">🔄 Sincronizar</button><button class="btn" onclick="wiTestar(\''+g.id+'\',this)">Testar conexão</button><button class="btn" onclick="wiAtualizarProdutos(\''+g.id+'\',this)" title="Completa o cadastro dos produtos do depositante com os dados do SAP (pesos, medidas, embalagem, EAN, lote/validade), sem apagar o que foi preenchido à mão">Atualizar produtos do SAP</button><button class="btn" onclick="wiConfigurar(\''+g.id+'\')">Configurar</button><button class="btn" onclick="wiPausar(\''+g.id+'\','+(!pausada)+')">'+(pausada?'Retomar':'Pausar')+'</button><button class="btn" onclick="wiLog(\''+g.id+'\')">Log</button></div>'
       +'</div>';
   });
@@ -51368,6 +51369,7 @@ function wmsFilasIntgView(){
   var h='<div style="max-width:1200px;margin:0 auto;padding:4px">'
     +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><button class="btn btn-sm" onclick="wmsRelVoltar()">← Voltar aos relatórios</button><b style="font-size:18px">Filas da integração · WMS</b><span style="font-size:12px;color:var(--text3)">atualizado às '+new Date().toLocaleTimeString('pt-BR')+'</span>'
     +'<span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label style="font-size:12.5px;display:flex;gap:6px;align-items:center"><input type="checkbox" '+(_wf.auto?'checked':'')+' onchange="wfAuto(this.checked)"> atualizar a cada 2 min</label><button class="btn btn-sm" onclick="_wi.integ=null;wmsRelAbrir(\'filas-intg\')">↻ Atualizar</button><button class="btn btn-sm" onclick="wfExportar(true)">Exportar pendências do cliente</button><button class="btn btn-sm" onclick="wfExportar(false)">Exportar Excel (completo)</button></span></div>'
+    +(_wi.integ||[]).map(wiCiapHtml).join('')
     +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">'+chip('todos','Todos os depositantes')+deps.map(function(d){return chip(d.id,d.nome);}).join('')+'</div>';
   if(_wi.integ===null) return h+'<div style="padding:30px;text-align:center;color:var(--text3)">Carregando…</div></div>';
   var L=wfLinhas().map(function(r){ return {r:r,c:wfClassifica(r)}; });
@@ -51401,6 +51403,29 @@ function wfExportar(soCliente){
   var lin=[['Pedido SAP','OS WMS','Cliente final','Cidade','UF','Etapa','Motivo / situação','Entrou','Atualizado','Entrega SAP'].map(q).join(';')];
   L.forEach(function(x){ var r=x.r, w=_wi.peds[r.pedido_verus_id]||{}; lin.push([r.numero,w.numero_curto||'',r.destinatario_nome,r.cidade,r.uf,wiEtapa(r)[1],x.c.motivo||x.c.reg||'',new Date(r.created_at).toLocaleString('pt-BR'),r.updated_at?new Date(r.updated_at).toLocaleString('pt-BR'):'',(r.payload||{}).DocDueDate||''].map(q).join(';')); });
   var blob=new Blob(['\ufeff'+lin.join('\n')],{type:'text/csv;charset=utf-8'}), a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(soCliente?'pendencias_cliente_':'filas_integracao_wms_')+hojeLocalISO()+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+// v1.0.1454: pausa mensal do faturamento SAP para a NF de CIAP. O banco desliga config.faturar_habilitado no último dia do mês às 23h54
+//   (cron verus-ciap-pausa → verus_ciap_pausar); aqui só aparece o aviso e o botão que libera (verus_ciap_liberar).
+function wiCiapPausado(g){ var c=(g&&g.config)||{}, p=c.ciap||{}; return g&&g.provedor==='sap_b1'&&c.faturar_habilitado===false&&!!p.pausado_em&&!p.liberado_em; }
+function wiCiapHtml(g){
+  if(!wiCiapPausado(g)) return '';
+  var p=g.config.ciap, cli=(clientes||[]).find(function(x){return x.id===g.config.cliente_id;});
+  return '<div style="margin:10px 0;padding:12px 14px;border-radius:10px;background:var(--amber-bg);color:var(--amber-text);display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
+    +'<div style="flex:1;min-width:260px;font-size:13px"><b>Faturamento'+(cli?' da '+ecomEsc(cli.nome):'')+' pausado para a NF de CIAP</b><br>Parado desde '+new Date(p.pausado_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'. Nenhuma nota é criada até a liberação. Libere só depois que a contabilidade confirmar que a NF de CIAP foi emitida.</div>'
+    +'<button class="btn" onclick="wiCiapLiberar(\''+g.id+'\',this)">Liberar faturamento</button></div>';
+}
+async function wiCiapLiberar(id,b){
+  if(!await vConfirmar('Liberar o faturamento?','A contabilidade já confirmou a emissão da NF de CIAP? Depois de liberar, as notas dos pedidos prontos voltam a ser criadas sozinhas em até 5 minutos.','Sim, liberar')) return;
+  if(b){ b.disabled=true; b.textContent='Liberando…'; }
+  try{
+    var r=await sbFetch('POST','/rest/v1/rpc/verus_ciap_liberar',{p_id:id,p_nome:(typeof profile!=='undefined'&&profile&&(profile.full_name||profile.email))||null},tok);
+    if(!r.ok) throw new Error((r.data&&r.data.message)||('HTTP '+r.status));
+    var x=(Array.isArray(r.data)?r.data[0]:r.data)||{};
+    if(x.ok===false) throw new Error(x.erro||'não liberou');
+    showToast(x.ja?'O faturamento já estava liberado.':'Faturamento liberado.','green');
+  }catch(e){ showToast('Não liberou: '+(e.message||e),'red'); }
+  _wi.integ=null;
+  if(curPage==='wms-relatorios'&&wmsRelView==='filas-intg') wmsRelAbrir('filas-intg'); else render();
 }
 async function wiTestar(id,b){ if(b){b.disabled=true;b.textContent='Testando…';} var r=await sapAcao('testar',{integracao_id:id}); var x=(r.resultados||[])[0]||r; showToast(x.ok?(x.mensagem||'Conexão OK'):('Falhou: '+(x.erro||'sem resposta')),x.ok?'green':'red'); _wi.integ=null; render(); }
 async function wiSync(id,b){ if(b){b.disabled=true;b.textContent='Sincronizando…';} var r=await sapAcao('sincronizar',{integracao_id:id}); var x=(r.resultados||[])[0]||r; showToast(x.ok?('Sincronizado: '+(x.lidos||0)+' lidos, '+(x.novos||0)+' novos, '+(x.importados||0)+' importados'):('Falhou: '+(x.erro||'sem resposta')),x.ok?'green':'red'); _wi.integ=null; render(); }
