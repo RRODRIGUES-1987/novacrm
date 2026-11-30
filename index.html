@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1452 | Gerado: 2026-11-30 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1453 | Gerado: 2026-11-30 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1452';
+const APP_VERSION='v1.0.1453';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -61039,6 +61039,41 @@ function helpdeskModuloLabel(pg){
 function helpdeskFabSync(){
   var fab=document.getElementById('helpdesk-fab'); if(!fab)return;
   fab.style.display=((typeof profile!=='undefined'&&profile)?'flex':'none');
+  try{ helpdeskAvisoStart(); }catch(_e){}   // v1.0.1453
+}
+// ===== v1.0.1453 — a resposta do suporte avisa no próprio VERUS (botão 💬 com contador) =====
+// "Lido" fica no navegador (por usuário): id do chamado → data da última resposta do suporte que a pessoa já abriu.
+var _hdAv={t:null,ult:0,n:0,ja:{},busy:false};
+function helpdeskVistoKey(){ return 'hd_visto_'+((typeof cu!=='undefined'&&cu&&cu.id)||''); }
+function helpdeskVistoGet(){ try{ return JSON.parse(localStorage.getItem(helpdeskVistoKey())||'{}')||{}; }catch(_e){ return {}; } }
+function helpdeskVistoSet(id,em){ try{ var v=helpdeskVistoGet(); v[id]=em||new Date().toISOString(); localStorage.setItem(helpdeskVistoKey(),JSON.stringify(v)); }catch(_e){} }
+function helpdeskUltSuporte(c){ var r=(c&&Array.isArray(c.respostas))?c.respostas:[], u=r.length?r[r.length-1]:null; return (u&&u.tipo==='suporte'&&u.em)?u:null; }
+function helpdeskNaoLido(c,v){ var u=helpdeskUltSuporte(c); if(!u) return false; var s=(v||{})[c.id]; if(!s) return true; var a=Date.parse(u.em), b=Date.parse(s); return isNaN(a)||isNaN(b)?String(u.em)!==String(s):a>b; }
+function helpdeskAvisoStart(){
+  if(typeof cu==='undefined'||!cu||!cu.id||typeof profile==='undefined'||!profile) return;
+  if(!_hdAv.t){ _hdAv.t=setInterval(helpdeskAvisoCheck,120000); document.addEventListener('visibilitychange',function(){ if(!document.hidden) helpdeskAvisoCheck(); }); setTimeout(helpdeskAvisoCheck,5000); }
+}
+async function helpdeskAvisoCheck(forcar){
+  try{
+    if(typeof cu==='undefined'||!cu||!cu.id||typeof profile==='undefined'||!profile||document.hidden||_hdAv.busy) return;
+    if(!forcar&&Date.now()-_hdAv.ult<60000) return;
+    _hdAv.busy=true; _hdAv.ult=Date.now();
+    var desde=new Date(Date.now()-14*86400000).toISOString();
+    var L=await dbSelect('helpdesk_chamados','solicitante_id=eq.'+cu.id+'&updated_at=gte.'+encodeURIComponent(desde)+'&select=id,numero,status,respostas&order=updated_at.desc&limit=30')||[];
+    var v=helpdeskVistoGet(), nl=L.filter(function(c){ return helpdeskNaoLido(c,v); });
+    var novos=nl.filter(function(c){ var k=c.id+'|'+helpdeskUltSuporte(c).em; if(_hdAv.ja[k]) return false; _hdAv.ja[k]=1; return true; });
+    _hdAv.n=nl.length; helpdeskAvisoPintar();
+    if(novos.length&&typeof showToast==='function') showToast('💬 O suporte respondeu '+(novos.length===1?('o chamado '+(novos[0].numero||'')):(novos.length+' chamados seus'))+'. Toque no botão 💬 para ler e responder.','blue');
+  }catch(_e){}
+  finally{ _hdAv.busy=false; }
+}
+function helpdeskAvisoPintar(){
+  var fab=document.getElementById('helpdesk-fab'); if(!fab) return;
+  var n=_hdAv.n||0, b=document.getElementById('helpdesk-fab-badge');
+  if(!b){ b=document.createElement('span'); b.id='helpdesk-fab-badge'; b.style.cssText='position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#dc2626;color:#fff;font-size:12px;font-weight:800;line-height:20px;text-align:center;box-shadow:0 0 0 2px #fff;display:none;box-sizing:border-box'; fab.appendChild(b); }
+  b.textContent=n>9?'9+':String(n); b.style.display=n?'block':'none';
+  fab.title=n?(n+' chamado(s) com resposta nova do suporte'):'Suporte';
+  var mi=document.getElementById('helpdesk-fab-meus'); if(mi) mi.innerHTML='📋 Meus chamados'+(n?' <b style="color:#dc2626">· '+n+' com resposta nova</b>':'');
 }
 function helpdeskInit(){
   if(document.getElementById('helpdesk-fab'))return;
@@ -61050,7 +61085,7 @@ function helpdeskInit(){
   b.innerHTML='💬'; b.onclick=helpdeskFabToggle;
   document.body.appendChild(b);
   var menu=document.createElement('div'); menu.id='helpdesk-fab-menu';
-  menu.innerHTML='<button type="button" onclick="helpdeskFabClose();helpdeskChatAbrir()">🤖 Suporte · pergunte aqui</button><button type="button" onclick="helpdeskFabClose();abrirChamadoModal()">💬 Abrir chamado</button><button type="button" onclick="helpdeskFabClose();meusChamadosModal()">📋 Meus chamados</button>';
+  menu.innerHTML='<button type="button" onclick="helpdeskFabClose();helpdeskChatAbrir()">🤖 Suporte · pergunte aqui</button><button type="button" onclick="helpdeskFabClose();abrirChamadoModal()">💬 Abrir chamado</button><button type="button" id="helpdesk-fab-meus" onclick="helpdeskFabClose();meusChamadosModal()">📋 Meus chamados</button>';
   document.body.appendChild(menu);
   document.addEventListener('click',function(ev){ var mm=document.getElementById('helpdesk-fab-menu'); var ff=document.getElementById('helpdesk-fab'); if(!mm||!mm.classList.contains('open'))return; if((mm&&mm.contains(ev.target))||(ff&&ff.contains(ev.target)))return; mm.classList.remove('open'); });
   helpdeskFabSync();
@@ -61162,6 +61197,7 @@ async function helpdeskChatEnviar(){
     if(j.solicitar_acesso&&j.solicitar_acesso.tela){ _hdChat.acesso=j.solicitar_acesso; _chips.push(['🔑 Pedir liberação ao admin','helpdeskChatPedirAcesso()']); }
     if(j.playbook&&j.playbook.passos){ helpdeskChatBot(html,_chips); _hdChat.pb=j.playbook; helpdeskPbPasso(1); }
     else helpdeskChatBot(html,_chips.concat([['👍 Ajudou','helpdeskChatAvaliar(\'util\')'],['👎 Não ajudou','helpdeskChatAvaliar(\'nao\')'],['✔ Resolveu','helpdeskChatResolveu()'],['Abrir chamado','helpdeskChatChamado()']]));   // v1.0.1288: avaliação rápida
+    if(!_hdChat.chamadoId&&/abr[aei]r?\s+(o\s+|um\s+)?chamado/i.test(String(j.texto||''))) helpdeskChatBot('Quer que eu abra o chamado agora? É um clique, sem formulário, e você acompanha a resposta por aqui.',[['📨 Sim, abrir o chamado','helpdeskChatChamado()']]);   // v1.0.1453
   }catch(e){ if(pensando) pensando.remove(); helpdeskChatBot('Erro ao falar com o assistente: '+helpdeskEsc(e.message||e),[['Abrir chamado','helpdeskChatChamado()']]); }
   finally{ _hdChat.busy=false; if(btn){ btn.disabled=false; btn.textContent='Enviar'; } }
 }
@@ -61207,7 +61243,54 @@ async function helpdeskChatResolveu(){
   if(_hdChat.conversaId){ try{ await dbUpdate('helpdesk_conversas',_hdChat.conversaId,{resolvido:true}); }catch(_e){} }
   helpdeskChatFechar(); showToast('Que bom que resolveu! Registrado.','green');
 }
-function helpdeskChatChamado(){
+// v1.0.1453: "Abrir chamado" no chat abre o chamado na hora (sem formulário) e a pessoa continua por ali
+async function helpdeskChatChamado(){
+  if(_hdChat.chamadoId){ helpdeskChatBot('Este atendimento já virou o chamado <b>'+helpdeskEsc(_hdChat.chamadoNum||'')+'</b>.',[['Ver o chamado','helpdeskChatVerChamado()']]); return; }
+  if(_hdChat.abrindo) return; _hdChat.abrindo=true;
+  var u=_hdChat.ultimo||{}, pre=u.chamado_pre||{};
+  var hist=_hdChat.msgs.map(function(m){ return (m.role==='user'?'Usuário: ':'Assistente: ')+(m.texto||''); }).join('\n');
+  var desc=(_hdChat.respostaVazia?'⚠ O assistente NÃO devolveu a análise nesta conversa (resposta vazia) — verificar a function helpdesk-chat.\n\n':'')+(pre.descricao?pre.descricao+'\n\n':'')+'— Conversa com o assistente —\n'+hist;
+  var arquivos=_hdChat.msgs.filter(function(m){return m.arquivo;}).map(function(m){return m.arquivo;});
+  var titulo=String(pre.titulo||(_hdChat.msgs[0]&&_hdChat.msgs[0].texto)||'').trim().slice(0,120);
+  if(!titulo||!_hdChat.msgs.length){ _hdChat.abrindo=false; helpdeskChatChamadoForm(); return; }   // sem conversa: formulário de sempre
+  var aguarde=helpdeskChatBot('<span style="color:var(--text3)">Abrindo o chamado…</span>');
+  try{
+    var r=await helpdeskCriarChamado({titulo:titulo,categoria:_hdChat.grupo||'erro',descricao:desc,arquivos:arquivos});
+    if(aguarde) aguarde.remove();
+    _hdChat.chamadoId=r.id; _hdChat.chamadoNum=r.numero;
+    helpdeskChatBot('✅ Abri o chamado <b>'+helpdeskEsc(r.numero||'')+'</b> para você, com esta conversa'+(arquivos.length?' e os prints':'')+'. Não precisa preencher nada.<br><br>A resposta do suporte chega aqui no VERUS: o botão 💬 fica com um <b>aviso vermelho</b>; toque nele para ler e responder.',[['Ver o chamado','helpdeskChatVerChamado()'],['Fechar','helpdeskChatFechar()']]);
+  }catch(e){
+    if(aguarde) aguarde.remove();
+    helpdeskChatBot('Não consegui abrir o chamado sozinho ('+helpdeskEsc((e&&e.message)||e)+'). Abra pelo formulário:',[['Abrir pelo formulário','helpdeskChatChamadoForm()']]);
+  }finally{ _hdChat.abrindo=false; }
+}
+async function helpdeskChatVerChamado(){ var id=_hdChat&&_hdChat.chamadoId; helpdeskChatFechar(); await meusChamadosModal(); if(id) meuChamadoDetalhe(id); }
+// mesmo caminho do formulário (helpdeskEnviarChamado), sem tela: grava, liga à conversa, sobe os prints e avisa o suporte
+async function helpdeskCriarChamado(o){
+  var cid=(typeof company!=='undefined'&&company)?company.id:null;
+  var numero=await dbRpc('next_numero',{p_company:cid,p_prefixo:'CH'});
+  var solId=(typeof cu!=='undefined'&&cu)?cu.id:null;
+  var solNome=((typeof profile!=='undefined'&&profile&&profile.full_name)||(typeof cu!=='undefined'&&cu&&cu.email)||'');
+  var solEmail=((typeof profile!=='undefined'&&profile&&profile.email)||(typeof cu!=='undefined'&&cu&&cu.email)||'');
+  var contexto={app_version:(typeof APP_VERSION!=='undefined'?APP_VERSION:''),pagina:(typeof curPage!=='undefined'?curPage:''),modulo:helpdeskModuloLabel(typeof curPage!=='undefined'?curPage:''),url:location.href,user_agent:navigator.userAgent,quando:new Date().toISOString(),aberto_pelo_assistente:true};
+  var row=await dbInsert('helpdesk_chamados',{company_id:cid,numero:numero,titulo:o.titulo,categoria:o.categoria||'erro',modulo:contexto.modulo,descricao:o.descricao,prioridade:null,status:'aberto',anexos:[],contexto:contexto,respostas:[],solicitante_id:solId,solicitante_nome:solNome,solicitante_email:solEmail});
+  var chId=row&&row.id; if(!chId) throw new Error('o chamado não foi gravado');
+  if(window._hdChat&&_hdChat.conversaId){ try{ await dbUpdate('helpdesk_conversas',_hdChat.conversaId,{chamado_id:chId,resolvido:false}); }catch(_e){} }
+  var anexos=[], arqs=(o.arquivos||[]).slice(0,8);
+  if(arqs.length&&window.supabase&&window.supabase.storage){
+    for(var i=0;i<arqs.length;i++){
+      var f=arqs[i], safe=String(f.name||('foto'+i)).replace(/[^a-zA-Z0-9._-]/g,'_'), path=cid+'/'+chId+'/'+i+'_'+safe;
+      try{ var up=await window.supabase.storage.from('helpdesk-docs').upload(path,f,{upsert:true});
+        if(!up.error){ var pub=window.supabase.storage.from('helpdesk-docs').getPublicUrl(path), purl=pub&&pub.data&&pub.data.publicUrl; if(purl) anexos.push({url:purl,nome:f.name||safe}); } }catch(_e){}
+    }
+    if(anexos.length){ try{ await dbUpdate('helpdesk_chamados',chId,{anexos:anexos}); }catch(_e){} }
+  }
+  var _tgOk=false;
+  try{ var _rt=await fetch(SB_URL+'/functions/v1/helpdesk-chat',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok,'apikey':SB_KEY},body:JSON.stringify({acao:'notificar_chamado',company_id:cid,chamado_id:chId})}); var _jt=await _rt.json().catch(function(){return {};}); _tgOk=!!(_rt.ok&&_jt.ok); }catch(_e){}
+  if(!_tgOk){ try{ await helpdeskEnviarEmailNovo(numero,o.titulo,o.categoria||'erro',o.descricao,contexto,solNome,solEmail,anexos); }catch(_e){} }
+  return {id:chId,numero:numero};
+}
+function helpdeskChatChamadoForm(){
   var u=_hdChat.ultimo||{}, pre=u.chamado_pre||{};
   var hist=_hdChat.msgs.map(function(m){ return (m.role==='user'?'Usuário: ':'Assistente: ')+(m.texto||''); }).join('\n');
   var desc=(_hdChat.respostaVazia?'⚠ O assistente NÃO devolveu a análise nesta conversa (resposta vazia) — verificar a function helpdesk-chat.\n\n':'')+(pre.descricao?pre.descricao+'\n\n':'')+'— Conversa com o assistente —\n'+hist;   // v1.0.1278
@@ -61619,15 +61702,17 @@ async function helpdeskMeusReload(){
 }
 function helpdeskMeusRender(){
   var body=document.getElementById('hd-meus-body'); if(!body)return;
-  var list=_hdMeus||[];
+  var _vis=helpdeskVistoGet();   // v1.0.1453: resposta nova do suporte primeiro
+  var list=(_hdMeus||[]).slice().sort(function(a,b){ return (helpdeskNaoLido(b,_vis)?1:0)-(helpdeskNaoLido(a,_vis)?1:0); });
   if(list.length===0){ body.innerHTML='<div style="padding:30px;text-align:center;color:#999;font-size:13px">Você ainda não abriu chamados.</div>'; return; }
   var h='';
   list.forEach(function(c){
-    var precisa=(c.status==='aguardando_validacao');
-    h+='<div onclick="meuChamadoDetalhe(\''+c.id+'\')" style="border:1px solid '+(precisa?'#f6c667':'#eee')+';background:'+(precisa?'#fffdf5':'#fff')+';border-radius:10px;padding:11px 12px;margin-bottom:8px;cursor:pointer">'+
+    var precisa=(c.status==='aguardando_validacao'), nova=helpdeskNaoLido(c,_vis);
+    h+='<div onclick="meuChamadoDetalhe(\''+c.id+'\')" style="border:1px solid '+(nova?'#dc2626':(precisa?'#f6c667':'#eee'))+';background:'+(precisa?'#fffdf5':'#fff')+';border-radius:10px;padding:11px 12px;margin-bottom:8px;cursor:pointer">'+
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:12px;font-family:monospace;color:#666">'+helpdeskEsc(c.numero||'')+'</span>'+helpdeskStatusBadge(c.status)+'</div>'+
       '<div style="font-size:13px;font-weight:600;margin-top:4px">'+helpdeskEsc(c.titulo||'')+'</div>'+
       (precisa?'<div style="font-size:11px;color:#92400e;margin-top:4px">⚠ Pronto pra você validar — toque pra encerrar ou reabrir.</div>':'')+
+      (nova?'<div style="font-size:11px;color:#b91c1c;font-weight:700;margin-top:4px">💬 Resposta nova do suporte — toque para ler e responder.</div>':'')+
     '</div>';
   });
   body.innerHTML=h;
@@ -61635,6 +61720,7 @@ function helpdeskMeusRender(){
 function helpdeskMeuById(id){ return (_hdMeus||[]).find(function(c){return c.id===id;}); }
 function meuChamadoDetalhe(id){
   var c=helpdeskMeuById(id); if(!c)return;
+  try{ var _us=helpdeskUltSuporte(c); if(_us){ helpdeskVistoSet(c.id,_us.em); helpdeskMeusRender(); helpdeskAvisoCheck(true); } }catch(_e){}   // v1.0.1453: abriu, leu
   var old=document.getElementById('hd-meu-det'); if(old)old.remove();
   var anexos=(c.anexos||[]).map(function(a){return '<a href="'+helpdeskEsc(a.url)+'" target="_blank" rel="noopener"><img src="'+helpdeskEsc(a.url)+'" style="width:60px;height:60px;object-fit:cover;border-radius:8px;border:1px solid #e5e5e5"></a>';}).join('')||'';
   var respostas=(c.respostas||[]).map(function(r){
