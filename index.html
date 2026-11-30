@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1451 | Gerado: 2026-11-30 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1452 | Gerado: 2026-11-30 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1451';
+const APP_VERSION='v1.0.1452';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39126,7 +39126,7 @@ async function wmsCxCarregar(filtro){
     if(!m[k]) m[k]={sku:sku,descricao:c.descricao||'',lote:lote,end:k,qtd:0,conf:0}; m[k].qtd+=Number(r.qtd||0); });
   peds.forEach(function(p){ p._linhas=Object.values(por[p.id]).sort(function(a,b){return a.end.localeCompare(b.end);}); var par=p.parametros||{}; if(typeof par==='string'){ try{ par=JSON.parse(par); }catch(_e){ par={}; } } p._par=par; });
   try{ var mnf={}; (await wmsSelIn('intg_pedidos','pedido_verus_id',ids,'select=pedido_verus_id,nf_st:payload->>nota_status,nf_num:payload->>nota_numero,nf_mot:payload->>nota_motivo&order=pedido_verus_id')).forEach(function(n){ mnf[n.pedido_verus_id]=n; });
-    peds.forEach(function(p){ var n=mnf[p.id]||{}; p._nf={st:n.nf_st||'',num:n.nf_num||'',mot:n.nf_mot||''}; });
+    peds.forEach(function(p){ var n=mnf[p.id]||{}; p._nf={st:n.nf_st||'',num:n.nf_num||'',mot:n.nf_mot||'',tem:!!mnf[p.id]}; });
   }catch(_e){ peds.forEach(function(p){ p._nf={st:'',num:'',mot:''}; }); }
   peds.forEach(function(p){ p._bloq=wmsCxBloqueio(p); });
   return peds.filter(function(p){ return p._linhas.length; });
@@ -39175,7 +39175,9 @@ async function wmsCxAbrirPedido(num){
     try{ if(wmsCxUsaCorreios(p)) p._cor=await wmsCxCorreios(p); else { p._vols=await wmsCxVolsNf(p); p._volsBip={}; } }
     catch(e){ wmsCxProg(null); if(typeof ecomBeep==='function') ecomBeep(); wmsCxFlash('Não consegui reimprimir a etiqueta do pedido '+num+': '+(e.message||e),'red'); return; }
     _wmsCxUlt=p; try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf); else wmsCxEtiquetaPrint(p); }catch(e){ wmsCxProg(null); }
-    wmsCx.pendingLabel=p.id; wmsCxFlash('REIMPRESSÃO do pedido '+num+' (já estava conferido) · bipe a etiqueta para confirmar','amber'); return; }
+    var _semN=wmsCxSemNota(p), _nvR=(!p._cor&&p._vols>1)?p._vols:1;   // v1.0.1452
+    if(!_semN&&p._par&&p._par.etiqueta_sem_nota) await wmsCxParSet(p,{etiqueta_sem_nota:null});
+    wmsCx.pendingLabel=p.id; wmsCxFlash('REIMPRESSÃO do pedido '+num+' (já estava conferido) · '+(_nvR>1?(_nvR+' etiquetas (1/'+_nvR+' a '+_nvR+'/'+_nvR+'): bipe todas'):'1 etiqueta: bipe para confirmar')+(_semN?' · A NOTA AINDA NÃO CHEGOU AO VERUS: saiu como volume único':''),'amber'); return; }
   if(wmsCxFeito(p)){ wmsCxFlash('Pedido '+num+' já está '+p.status+': não há o que conferir','amber'); return; }
   if(p._bloq){ if(typeof ecomBeep==='function') ecomBeep(); wmsCxFlash('Pedido '+num+' NÃO PODE SER EMBALADO: '+p._bloq,'red'); return; }
   wmsCx={modo:'pedido',fila:[p.id],peds:{},msg:'',msgcolor:''}; wmsCx.peds[p.id]=p;
@@ -39263,7 +39265,7 @@ function wmsCxContagem(p){
 }
 // v1.0.1422: nº de caixas da etiqueta interna = volumes da própria nota (mesma regra de caixas do faturamento)
 async function wmsCxVolsNf(p){
-  try{ var d=await dbSelect('wms_pedido_docs','pedido_id=eq.'+p.id+'&tipo=eq.nfe_xml&select=conteudo&limit=1'); var x=String((d&&d[0]&&d[0].conteudo)||''), n=0, m, re=/<qVol>(\d+)<\/qVol>/g;
+  try{ var d=await dbSelect('wms_pedido_docs','pedido_id=eq.'+p.id+'&tipo=eq.nfe_xml&select=conteudo&limit=1'); var x=String((d&&d[0]&&d[0].conteudo)||''), n=0, m, re=/<qVol>(\d+)<\/qVol>/g; p._semXml=!x;   // v1.0.1452: sem XML não dá para saber os volumes
     while((m=re.exec(x))) n+=parseInt(m[1],10)||0; return Math.min(Math.max(n,1),60); }catch(_e){ return 1; }
 }
 // v1.0.1422: no bipe da etiqueta colada, o pedido entra no romaneio aberto da transportadora (um por transportadora, dia e unidade)
@@ -39334,9 +39336,13 @@ async function wmsCxMatar(p){
   if(!p._cor){ p._vols=await wmsCxVolsNf(p); p._volsBip={}; }
   try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf); else wmsCxEtiquetaPrint(p); }catch(e){ console.warn('etiqueta',e); }
   wmsCx.pendingLabel=p.id;
-  await wmsCxParSet(p,{etiqueta_impressa_em:agora}); var _rmI=await wmsCxRomaneio(p);
+  var _semNota=wmsCxSemNota(p);   // v1.0.1452: nota ainda não chegou → etiqueta saiu 1/1; avisa e marca o pedido
+  await wmsCxParSet(p,_semNota?{etiqueta_impressa_em:agora,etiqueta_sem_nota:agora}:{etiqueta_impressa_em:agora}); var _rmI=await wmsCxRomaneio(p);
   wmsCxFlash('Pedido '+p.numero_pedido+' OK'+(_rmI?' · romaneio '+_rmI:(p._romErro?' · NÃO entrou no romaneio: '+p._romErro:''))+' · bipe '+(p._cor?'a etiqueta dos Correios colada na caixa':((p._vols>1)?('as '+p._vols+' etiquetas coladas nas caixas'):'a etiqueta impressa'))+' para liberar',p._romErro?'amber':'green');
+  if(_semNota){ ecomBeep(); wmsCxFlash('Pedido '+p.numero_pedido+' OK, mas A NOTA AINDA NÃO CHEGOU AO VERUS: a etiqueta saiu como volume único (1/1). Se o pedido tiver mais de uma caixa, bipe o número do pedido de novo em alguns minutos para reimprimir · bipe a etiqueta impressa para liberar','amber'); }
 }
+// v1.0.1452: pedido integrado (tem registro de nota), fora dos Correios, sem o XML da nota no VERUS
+function wmsCxSemNota(p){ return !p._cor&&p._semXml===true&&!!(p._nf&&p._nf.tem); }
 function wmsCxReimprimir(){ if(!_wmsCxUlt){ showToast('Nenhum pedido conferido nesta bancada ainda','amber'); return; } if(_wmsCxUlt._cor) wmsCxPdfPrint(_wmsCxUlt._cor.pdf); else wmsCxEtiquetaPrint(_wmsCxUlt); wmsCxFoco(); }
 function wmsCxTranspCurto(t){ t=String(t||'').toUpperCase(); if(t.indexOf('CORREIO')>=0) return 'CORREIOS'; return (t.split(' ')[0]||'SEM TRANSP.').slice(0,14); }
 // ===== v1.0.1419 — DANFE gerado a partir do XML autorizado (wms_pedido_docs tipo nfe_xml) =====
@@ -39491,16 +39497,18 @@ function wmsCxDanfe(modelo){ var p=(wmsCx&&wmsCx.pendingLabel&&wmsCx.peds[wmsCx.
 function wmsCxEtiquetaPrint(p){
   var esc=ecomEsc, cli=(clientes||[]).find(function(c){return c.id===p.cliente_id;})||{}, nVol=(p._vols>1)?p._vols:1;
   var codeDe=function(i){ return 'VOL'+p.numero_pedido+(nVol>1?'-'+i:''); }, urlDe=function(i){ return (typeof wmsCode128DataUrl==='function')?wmsCode128DataUrl(codeDe(i)):''; };
-  var itens=p._linhas.map(function(l){ return '<div class="it"><b>'+l.qtd+' ×</b> '+esc(l.sku)+' <span>lote</span> <b>'+esc(l.lote||'—')+'</b></div>'; }).join('');
+  // v1.0.1452: até 4 linhas, uma coluna; de 5 a 10, duas colunas; acima disso, 9 linhas e "+ N itens"
+  var _L=p._linhas||[], _corta=_L.length>10, _Lm=_corta?_L.slice(0,9):_L, _c2=_L.length>4;
+  var itens=_Lm.map(function(l){ return '<div class="it"><b>'+l.qtd+' ×</b> '+esc(l.sku)+' <span>lote</span> <b>'+esc(l.lote||'—')+'</b></div>'; }).join('')+(_corta?'<div class="it"><b>+ '+(_L.length-_Lm.length)+' itens</b> <span>ver a capa</span></div>':'');
   var html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Volume '+esc(p.numero_pedido)+'</title><style>@page{size:100mm 100mm;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
     +'html,body{margin:0;width:100mm;font-family:Arial,Helvetica,sans-serif;color:#000}.etq{width:100mm;height:100mm;padding:2.5mm;overflow:hidden;page-break-after:always}.etq:last-child{page-break-after:auto}.in{border:0.4mm solid #000;height:100%;padding:2.5mm;display:flex;flex-direction:column;gap:1.5mm}'
     +'.tit{background:#000;color:#fff;display:flex;justify-content:space-between;font-size:11pt;font-weight:bold;letter-spacing:1.5px;padding:1mm 2mm}.lb{font-size:6pt;color:#555;letter-spacing:.5px}'
-    +'.nome{font-size:15pt;font-weight:bold;line-height:1.08}.end{font-size:9.5pt;line-height:1.25;margin-top:.8mm}.its{border-top:0.3mm solid #000;border-bottom:0.3mm solid #000;padding:1mm 0;font-size:9pt;max-height:20mm;overflow:hidden}.it span{font-size:6.5pt;color:#555}'
+    +'.nome{font-size:15pt;font-weight:bold;line-height:1.08}.end{font-size:9.5pt;line-height:1.25;margin-top:.8mm}.its{border-top:0.3mm solid #000;border-bottom:0.3mm solid #000;padding:1mm 0;font-size:9pt;max-height:20mm;overflow:hidden}.it span{font-size:6.5pt;color:#555}.its.c2{display:flex;flex-wrap:wrap;align-content:flex-start;font-size:7.5pt}.its.c2 .it{width:50%;white-space:nowrap;overflow:hidden}.its.c2 .it span{font-size:5.5pt}'
     +'.rod{flex:1;display:flex;justify-content:space-between;align-items:flex-end;gap:2mm;min-height:0}.ped{font-size:26pt;font-weight:bold;line-height:1;font-family:monospace}.sub{font-size:7pt;color:#333;margin-top:.6mm}.bc{text-align:right}.bc img{height:15mm;max-width:52mm}'
     +'</style></head><body>'+Array.from({length:nVol},function(_x,_i){ var vi=_i+1, code=codeDe(vi), url=urlDe(vi); return '<div class="etq"><div class="in">'
     +'<div class="tit"><span>'+esc(String(cli.nome||'').toUpperCase().split(' ')[0])+'</span><span>'+esc(wmsCxTranspCurto(p.transportadora))+'</span></div>'
     +'<div><div class="lb">DESTINAT&Aacute;RIO</div><div class="nome">'+esc(String(p.destinatario_nome||'').slice(0,48))+'</div><div class="end">'+esc(p.endereco||'')+'<br>'+esc(p.cidade||'')+(p.uf?'/'+esc(p.uf):'')+(p.cep?' &middot; CEP '+esc(p.cep):'')+'</div></div>'
-    +'<div class="its">'+itens+'</div>'
+    +'<div class="its'+(_c2?' c2':'')+'">'+itens+'</div>'
     +'<div class="rod"><div><div class="lb">PEDIDO</div><div class="ped">'+esc(p.numero_pedido)+'</div><div class="sub">vol '+vi+'/'+nVol+''+(p._par&&p._par.onda?' &middot; '+esc(p._par.onda):'')+' &middot; '+new Date().toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+'</div></div>'
     +'<div class="bc">'+(url?'<img src="'+url+'">':'')+'<div style="font-family:monospace;font-size:8pt">'+esc(code)+'</div></div></div>'
     +'</div></div>'; }).join('')+'</body></html>';
