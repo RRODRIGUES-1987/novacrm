@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1458 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1459 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1458';
+const APP_VERSION='v1.0.1459';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39322,7 +39322,7 @@ async function wmsCxCorreios(p){
   var b=await wmsCxFn({acao:'rotulo',cliente_id:p.cliente_id,pedido_id:p.id});
   if(!b||b.ok!==true||!b.pdf_base64) throw new Error('pré-postagem feita ('+c.objeto+'), mas o rótulo não veio: '+((b&&b.erro)||'sem resposta'));
   try{ await dbInsert('wms_pedido_docs',{company_id:company?.id,cliente_id:p.cliente_id,pedido_id:p.id,tipo:'etiqueta',rastreio:c.objeto,numero:String(c.servico||''),origem:'correios'}); }catch(_e){}
-  return {objeto:String(c.objeto),servico:c.servico||'',pdf:b.pdf_base64};
+  return {objeto:String(c.objeto),servico:c.servico||'',pdf:b.pdf_base64,vols:Math.max(1,Number(c.volumes)||1)};   // v1.0.1459 (CH-0095): pedido em mais de uma caixa → a mesma etiqueta sai uma vez por caixa
 }
 // v1.0.1425: impressão direta pelo QZ Tray (mesma impressora de envio 100×150 da bancada do e-commerce), sem caixa de diálogo.
 // Sem QZ Tray neste computador, ou se o envio falhar, cai na impressão do navegador como antes.
@@ -39350,9 +39350,12 @@ async function wmsCxQz(dados,larg,alt){
     return true;
   }catch(e){ console.warn('[checkout WMS] QZ Tray',e); return false; }
 }
-function wmsCxPdfPrint(b64){
-  wmsCxProg('Enviando a etiqueta para a impressora…');
-  wmsCxQz([{type:'pixel',format:'pdf',flavor:'base64',data:b64,options:{pageWidth:100,pageHeight:150,units:'mm',scaleContent:true}}],100,150).then(function(ok){ setTimeout(function(){ wmsCxProg(null); },ok?1200:0); if(!ok) wmsCxPdfPrintDialogo(b64); else wmsCxFoco(); });
+function wmsCxPdfPrint(b64,copias){
+  var n=Math.max(1,Math.min(60,Number(copias)||1)), dados=[];   // v1.0.1459 (CH-0095): n cópias da mesma etiqueta (uma por caixa)
+  for(var i=0;i<n;i++) dados.push({type:'pixel',format:'pdf',flavor:'base64',data:b64,options:{pageWidth:100,pageHeight:150,units:'mm',scaleContent:true}});
+  wmsCxProg(n>1?('Enviando as '+n+' etiquetas para a impressora…'):'Enviando a etiqueta para a impressora…');
+  wmsCxQz(dados,100,150).then(function(ok){ setTimeout(function(){ wmsCxProg(null); },ok?1200:0);
+    if(!ok){ if(n>1) showToast('Este pedido tem '+n+' caixas: na janela de impressão, escolha '+n+' cópias da etiqueta.','amber'); wmsCxPdfPrintDialogo(b64); } else wmsCxFoco(); });
 }
 function wmsCxPdfPrintDialogo(b64){
   var old=ge('wms-cx-print'); if(old) old.remove();
@@ -39451,7 +39454,7 @@ async function wmsCxAbrirPedido(num){
     wmsCxProg('Pedido '+num+': reimprimindo a etiqueta…');
     try{ if(wmsCxUsaCorreios(p)) p._cor=await wmsCxCorreios(p); else { p._vols=await wmsCxVolsNf(p); p._volsBip={}; } }
     catch(e){ wmsCxProg(null); if(typeof ecomBeep==='function') ecomBeep(); wmsCxFlash('Não consegui reimprimir a etiqueta do pedido '+num+': '+(e.message||e),'red'); return; }
-    _wmsCxUlt=p; try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf); else wmsCxEtiquetaPrint(p); }catch(e){ wmsCxProg(null); }
+    _wmsCxUlt=p; try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf,p._cor.vols); else wmsCxEtiquetaPrint(p); }catch(e){ wmsCxProg(null); }
     var _semN=wmsCxSemNota(p), _nvR=(!p._cor&&p._vols>1)?p._vols:1;   // v1.0.1452
     if(!_semN&&p._par&&p._par.etiqueta_sem_nota) await wmsCxParSet(p,{etiqueta_sem_nota:null});
     wmsCx.pendingLabel=p.id; wmsCxFlash('REIMPRESSÃO do pedido '+num+' (já estava conferido) · '+(_nvR>1?(_nvR+' etiquetas (1/'+_nvR+' a '+_nvR+'/'+_nvR+'): bipe todas'):'1 etiqueta: bipe para confirmar')+(_semN?' · A NOTA AINDA NÃO CHEGOU AO VERUS: saiu como volume único':''),'amber'); return; }
@@ -39611,16 +39614,16 @@ async function wmsCxMatar(p){
   }catch(e){ console.warn('[checkout WMS] pós-conferência',e); }
   _wmsCxUlt=p;
   if(!p._cor){ p._vols=await wmsCxVolsNf(p); p._volsBip={}; }
-  try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf); else wmsCxEtiquetaPrint(p); }catch(e){ console.warn('etiqueta',e); }
+  try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf,p._cor.vols); else wmsCxEtiquetaPrint(p); }catch(e){ console.warn('etiqueta',e); }
   wmsCx.pendingLabel=p.id;
   var _semNota=wmsCxSemNota(p);   // v1.0.1452: nota ainda não chegou → etiqueta saiu 1/1; avisa e marca o pedido
   await wmsCxParSet(p,_semNota?{etiqueta_impressa_em:agora,etiqueta_sem_nota:agora}:{etiqueta_impressa_em:agora}); var _rmI=await wmsCxRomaneio(p);
-  wmsCxFlash('Pedido '+p.numero_pedido+' OK'+(_rmI?' · romaneio '+_rmI:(p._romErro?' · NÃO entrou no romaneio: '+p._romErro:''))+' · bipe '+(p._cor?'a etiqueta dos Correios colada na caixa':((p._vols>1)?('as '+p._vols+' etiquetas coladas nas caixas'):'a etiqueta impressa'))+' para liberar',p._romErro?'amber':'green');
+  wmsCxFlash('Pedido '+p.numero_pedido+' OK'+(_rmI?' · romaneio '+_rmI:(p._romErro?' · NÃO entrou no romaneio: '+p._romErro:''))+' · bipe '+(p._cor?(p._cor.vols>1?('a etiqueta dos Correios (saíram '+p._cor.vols+' iguais: cole uma em cada caixa e bipe uma delas)'):'a etiqueta dos Correios colada na caixa'):((p._vols>1)?('as '+p._vols+' etiquetas coladas nas caixas'):'a etiqueta impressa'))+' para liberar',p._romErro?'amber':'green');
   if(_semNota){ ecomBeep(); wmsCxFlash('Pedido '+p.numero_pedido+' OK, mas A NOTA AINDA NÃO CHEGOU AO VERUS: a etiqueta saiu como volume único (1/1). Se o pedido tiver mais de uma caixa, bipe o número do pedido de novo em alguns minutos para reimprimir · bipe a etiqueta impressa para liberar','amber'); }
 }
 // v1.0.1452: pedido integrado (tem registro de nota), fora dos Correios, sem o XML da nota no VERUS
 function wmsCxSemNota(p){ return !p._cor&&p._semXml===true&&!!(p._nf&&p._nf.tem); }
-function wmsCxReimprimir(){ if(!_wmsCxUlt){ showToast('Nenhum pedido conferido nesta bancada ainda','amber'); return; } if(_wmsCxUlt._cor) wmsCxPdfPrint(_wmsCxUlt._cor.pdf); else wmsCxEtiquetaPrint(_wmsCxUlt); wmsCxFoco(); }
+function wmsCxReimprimir(){ if(!_wmsCxUlt){ showToast('Nenhum pedido conferido nesta bancada ainda','amber'); return; } if(_wmsCxUlt._cor) wmsCxPdfPrint(_wmsCxUlt._cor.pdf,_wmsCxUlt._cor.vols); else wmsCxEtiquetaPrint(_wmsCxUlt); wmsCxFoco(); }
 function wmsCxTranspCurto(t){ t=String(t||'').toUpperCase(); if(t.indexOf('CORREIO')>=0) return 'CORREIOS'; return (t.split(' ')[0]||'SEM TRANSP.').slice(0,14); }
 // ===== v1.0.1419 — DANFE gerado a partir do XML autorizado (wms_pedido_docs tipo nfe_xml) =====
 function danfeC128Svg(dig,hmm){
@@ -39999,7 +40002,7 @@ async function wmsCapaPedidosPrint(pedidoIds){
     pags+=`<section class="pg ${dens}">
       <div class="hdr"><span>MK LOG · CAPA DO PEDIDO · SEPARAÇÃO E CHECKOUT</span><span>${e(cli.nome||'')} · ${new Date().toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}</span></div>
       <div class="dest">${e(p.destinatario_nome||'—')}</div>
-      <div class="vol"><div><div class="l">TOTAL DE VOLUMES</div><div class="vn">${vols||'—'}</div></div>
+      <div class="vol"><div><div class="l">TOTAL DE VOLUMES</div><div class="vn">${_cpar.capa_volumes_manual===true?'<span style="display:inline-block;min-width:2.4em;border-bottom:3px solid #000">&nbsp;</span>':(vols||'—')}</div></div>
         <div class="info">${e(String(p.numero_pedido||'').split(' · ')[0])} · OS <b>${e(p.numero_curto||'—')}</b>${lst?' · '+e(lst.numero_lista||''):''}<br>${nfs?'NF <b>'+e(nfs)+'</b>':'sem NF ligada'}${pesoTxt?' · '+pesoTxt:''}${p.transportadora?' · '+e(p.transportadora):''}<br>${cheias} caixa(s) fechada(s)${abertas?' + '+abertas+' com pacotes':''} · ${L.length} SKU(s)</div></div>
       ${part?`<div class="part"><div class="pk">PARTICULARIDADE DE EMBARQUE · ${e(part.destinatario_nome||'')}</div><div class="pt">${e(part.exigencia||'')}</div></div>`:''}
       ${LL?`<table><tr><th>Endereço</th><th>Código</th><th>Descrição</th><th>Lote</th><th class="r">Qtd</th><th class="r">✓</th></tr>
@@ -47010,7 +47013,7 @@ function rWmsPedidos_i(){
   const cont={}; base.forEach(p=>{cont[p.status]=(cont[p.status]||0)+1;});
   const _todosSt=wmsPedFiltroStatus?base.filter(p=>p.status===wmsPedFiltroStatus):base;
   let _chipsOC='', todos=_todosSt;   // v1.0.1451: onda (lista gerada em) e capa
-  wmsIdxEscopo(function(){ _chipsOC=wmsPedMostrarExcluidos?'':wmsPedOndaCapaChips(_todosSt); if(wmsPedFiltroOnda||wmsPedFiltroCapa) todos=_todosSt.filter(wmsPedPassaOndaCapa); });
+  wmsIdxEscopo(function(){ _chipsOC=wmsPedMostrarExcluidos?'':wmsPedOndaCapaChips(_todosSt); if(wmsPedFiltroOnda||wmsPedFiltroCapa||wmsPedFiltroNf) todos=_todosSt.filter(wmsPedPassaOndaCapa); });
   const _srcP=wmsPedSelecionados.size?base.filter(p=>wmsPedSelecionados.has(p.id)):todos;
   // totalizadores
   const fmt=n=>(+n||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
@@ -47140,6 +47143,13 @@ function wmsResumoTotaisLinha(p){
 //  Capas que saíram pela "Onda (consolidada)" antes desta versão valem pelo onda_em que já era gravado.
 // ═══════════════════════════════════════════════════════════════════
 var wmsPedFiltroOnda='', wmsPedFiltroCapa='', _wmsPedOndaKeys=[], _wmsSepOndaKeys=[];
+var wmsPedFiltroNf='';   // v1.0.1459 (CH-0097): 'sem' = só pedidos sem nota fiscal ligada
+// liga/desliga o filtro "Sem NF": antes de ligar, busca a nota de todos os pedidos do recorte atual (a tabela só carrega a NF das linhas visíveis)
+async function wmsPedNfFiltroToggle(){
+  if(wmsPedFiltroNf){ wmsPedFiltroNf=''; render(); return; }
+  try{ showToast('Buscando as notas dos pedidos…','amber'); await wmsPedNfCarregar(wmsPedVisiveis('')); }catch(_e){}
+  wmsPedFiltroNf='sem'; render();
+}
 function wmsPedPar(p){ var pr=(p&&p.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr||{}; }
 function wmsP2(n){ return String(n).padStart(2,'0'); }
 // chave da onda: minuto (horário local) em que a lista foi gerada
@@ -47216,9 +47226,12 @@ function wmsPedOndaCapaChips(lista){
   _wmsPedOndaKeys=r.top;
   if(wmsPedFiltroOnda&&wmsPedFiltroOnda!=='__demais'&&r.top.indexOf(wmsPedFiltroOnda)<0) wmsPedFiltroOnda='';
   if(!r.html){ wmsPedFiltroOnda=''; }
-  return r.html;
+  var _nfOn=wmsPedFiltroNf==='sem';
+  return r.html+'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px"><span style="font-size:11px;color:var(--text3)">Nota fiscal:</span>'
+    +'<button onclick="wmsPedNfFiltroToggle()" title="Mostra só os pedidos sem nota fiscal ligada. Combina com os filtros de status, lista e capa." style="border:1.5px solid '+(_nfOn?'var(--blue-text)':'var(--border)')+';background:'+(_nfOn?'var(--blue-text)':'transparent')+';color:'+(_nfOn?'#fff':'var(--blue-text)')+';font-size:11px;font-weight:600;padding:5px 12px;border-radius:99px;cursor:pointer;white-space:nowrap">Sem NF'+(_nfOn?' <span style="opacity:.7">'+lista.filter(function(p){return !wmsPedNfTxt(p.id);}).length+'</span>':'')+'</button></div>';
 }
 function wmsPedPassaOndaCapa(p){
+  if(wmsPedFiltroNf==='sem'&&wmsPedNfTxt(p.id)) return false;   // v1.0.1459 (CH-0097)
   if(!wmsPedFiltroOnda&&!wmsPedFiltroCapa) return true;
   var l=wmsPedLista(p);
   if(wmsPedFiltroOnda){ var k=l?wmsOndaKey(l.created_at):''; if(wmsPedFiltroOnda==='__demais'){ if(!k||_wmsPedOndaKeys.indexOf(k)>=0) return false; } else if(k!==wmsPedFiltroOnda) return false; }
@@ -47306,7 +47319,7 @@ function wmsPedVisiveis_i(q){
   if(wmsPedFiltroCliente)lista=lista.filter(p=>p.cliente_id===wmsPedFiltroCliente);
   if(wmsPedFiltroDe)lista=lista.filter(p=>dataPed(p)>=wmsPedFiltroDe);
   if(wmsPedFiltroAte)lista=lista.filter(p=>dataPed(p)<=wmsPedFiltroAte);
-  if((wmsPedFiltroOnda||wmsPedFiltroCapa)&&!wmsPedMostrarExcluidos)lista=lista.filter(wmsPedPassaOndaCapa);   // v1.0.1451
+  if((wmsPedFiltroOnda||wmsPedFiltroCapa||wmsPedFiltroNf)&&!wmsPedMostrarExcluidos)lista=lista.filter(wmsPedPassaOndaCapa);   // v1.0.1451
   if(q){const ql=q.toLowerCase();lista=lista.filter(p=>(p.numero_pedido||'').toLowerCase().includes(ql)||(p.numero_curto||'').toLowerCase().includes(ql)||String(p.destinatario_nome||p.destinatario||'').toLowerCase().includes(ql)||wmsPedNfTxt(p.id).toLowerCase().includes(ql)||String((wmsPedLista(p)||{}).numero_lista||'').toLowerCase().includes(ql));}
   return lista;
 }
