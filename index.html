@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1461 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1462 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1461';
+const APP_VERSION='v1.0.1462';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -12365,6 +12365,12 @@ async function openTabelaTarifaria(id=null){
       <div class="fg"><label class="fl">Faturamento mínimo</label>
         <input class="fi" id="tt-fat-minimo" value="${t?t.cond_fat_minimo||'':''}" placeholder="Ex: 10000 ou R$10.000,00">
       </div>
+      <div class="fg"><label class="fl" title="Valor máximo dos serviços antes dos impostos. Linhas marcadas Fora do teto, Nota de Débito e compras avulsas ficam de fora">Teto antes dos impostos (R$)</label>
+        <input class="fi" id="tt-fat-teto" value="${t&&t.cond_fat_teto!=null?String(t.cond_fat_teto).replace('.',','):''}" placeholder="vazio = sem teto">
+      </div>
+      <div class="fg"><label class="fl" title="O teto vale enquanto os pedidos de e-commerce expedidos no período ficarem até este número">Teto vale até (pedidos no período)</label>
+        <input class="fi" id="tt-fat-teto-ped" type="number" value="${t&&t.cond_fat_teto_pedidos!=null?t.cond_fat_teto_pedidos:''}" placeholder="vazio = sem limite">
+      </div>
       <div class="fg"><label class="fl">PIS (%)</label>
         <input class="fi" id="tt-pis" value="${t?.pis_aliquota||''}" placeholder="Ex: 0,65 (só se aplicável)">
       </div>
@@ -12495,6 +12501,7 @@ function ttEmMapa(json){
     if(it&&it.entra_minimo===true) em[String(it.servico||'').trim().toUpperCase()]=true; }); });
   return em;
 }
+function ttFtMapa(json){ var ft={}; (json||[]).forEach(function(q){ (q.itens||[]).forEach(function(it){ if(it&&it.fora_teto===true) ft[String(it.servico||'').trim().toUpperCase()]=true; }); }); return ft; }   // v1.0.1462
 function ttSmMapa(json){
   var sm={}; (json||[]).forEach(function(q){ (q.itens||[]).forEach(function(it){
     if(it&&it.so_minimo===true) sm[String(it.servico||'').trim().toUpperCase()]=true; }); });
@@ -12514,7 +12521,7 @@ function ttExtratoValidar(){
   return dup;
 }
 function ttJsonDeQuadros(quadros,jsonAntigo){
-  var nd=ttNdMapa(jsonAntigo), sm=ttSmMapa(jsonAntigo), em=ttEmMapa(jsonAntigo), ex=ttExtMapa(jsonAntigo);
+  var nd=ttNdMapa(jsonAntigo), sm=ttSmMapa(jsonAntigo), em=ttEmMapa(jsonAntigo), ex=ttExtMapa(jsonAntigo), ft=ttFtMapa(jsonAntigo);
   return (quadros||[]).filter(function(q){return q&&q.nome&&(q.itens||[]).some(function(i){return i&&i.servico;});}).map(function(q){
     return {quadro:q.nome, itens:(q.itens||[]).filter(function(i){return i&&i.servico;}).map(function(it){
       var un=it.unidade_cobranca||it.unidade||'';
@@ -12524,6 +12531,7 @@ function ttJsonDeQuadros(quadros,jsonAntigo){
               qtde_minima:it.qtde_minima?Number(it.qtde_minima):null,
               nota_debito:(it.nota_debito===true)||(it.nota_debito===undefined&&nd[k]===true),
               so_minimo:(it.so_minimo===true)||(it.so_minimo===undefined&&sm[k]===true),
+              fora_teto:(it.fora_teto===true)||(it.fora_teto===undefined&&ft[k]===true),
               entra_minimo:((it.entra_minimo===true)||(it.entra_minimo===undefined&&em[k]===true))&&((it.nota_debito===true)||(it.nota_debito===undefined&&nd[k]===true)),
               extrato:(it.extrato!==undefined?(it.extrato||''):((ex[ttExtK(it)]||{}).extrato||'')),
               extrato_op:(it.extrato!==undefined?(it.extrato?(it.extrato_op||''):''):((ex[ttExtK(it)]||{}).extrato_op||''))};
@@ -12540,7 +12548,7 @@ function ttQuadrosDeJson(json){
         if(perc&&!/%/.test(un)) un=(un?un+' ':'')+'%';
         var v=parseValorTarifa(it.valor,perc);
         return {servico:it.servico||it.descricao, unidade_cobranca:un, valor:v||'',
-                qtde_minima:it.qtde_minima||null, nota_debito:it.nota_debito===true, so_minimo:it.so_minimo===true, entra_minimo:(it.nota_debito===true&&it.entra_minimo===true)?true:undefined, entra_minimo:it.entra_minimo===true,
+                qtde_minima:it.qtde_minima||null, nota_debito:it.nota_debito===true, so_minimo:it.so_minimo===true, fora_teto:it.fora_teto===true, entra_minimo:(it.nota_debito===true&&it.entra_minimo===true)?true:undefined, entra_minimo:it.entra_minimo===true,
                 cap_recebimento:false, cap_expedicao:false, extrato:it.extrato||'', extrato_op:it.extrato_op||''};
       })};
   });
@@ -12559,12 +12567,13 @@ async function loadTTQuadros(tabelaId){
     if(_js.length) ttQuadros=ttQuadrosDeJson(_js);
   } else {
     // o flag de Nota de Debito so existe na coluna tarifas: traz de la
-    const nd=ttNdMapa(_js), sm=ttSmMapa(_js), em=ttEmMapa(_js), ex=ttExtMapa(_js);
+    const nd=ttNdMapa(_js), sm=ttSmMapa(_js), em=ttEmMapa(_js), ex=ttExtMapa(_js), _ft=ttFtMapa(_js);
     ttQuadros.forEach(function(q){ (q.itens||[]).forEach(function(it){
       if(it.extrato===undefined){ var _x=ex[ttExtK(it)]; it.extrato=_x?_x.extrato:''; it.extrato_op=_x?_x.extrato_op:''; }
       if(it.entra_minimo===undefined) it.entra_minimo=em[String(it.servico||'').trim().toUpperCase()]===true;
       if(it.nota_debito===undefined) it.nota_debito=nd[String(it.servico||'').trim().toUpperCase()]===true;
-      if(it.so_minimo===undefined) it.so_minimo=sm[String(it.servico||'').trim().toUpperCase()]===true; }); });
+      if(it.so_minimo===undefined) it.so_minimo=sm[String(it.servico||'').trim().toUpperCase()]===true;
+      if(it.fora_teto===undefined) it.fora_teto=_ft[String(it.servico||'').trim().toUpperCase()]===true; }); });
   }
   try{ await ttOpsCarregar(_t&&_t.cliente_id); }catch(_oe){}
   renderTTQuadros();
@@ -12632,6 +12641,7 @@ function renderTTQuadros(){
             <th style="padding:7px 4px;text-align:center;font-size:10px;font-weight:600;width:7%" title="Esta linha vai para a Nota de Débito (valor fixo, sem imposto)">ND</th>
             <th style="padding:7px 4px;text-align:center;font-size:10px;font-weight:600;width:6%" title="Esta ND é o faturamento mínimo: a NF cobra só o que os serviços passarem dela (ex.: locação Viscofan)">É o mín.</th>
             <th style="padding:7px 4px;text-align:center;font-size:10px;font-weight:600;width:7%" title="Conta só para o cálculo do faturamento mínimo e não é cobrada (ex.: litros expedidos de outro cliente)">Só mín.</th>
+            <th style="padding:7px 4px;text-align:center;font-size:10px;font-weight:600;width:6%" title="Fica fora do teto de faturamento (insumos, materiais fornecidos)">Fora teto</th>
             <th style="padding:7px 6px;text-align:left;font-size:10px;font-weight:600;width:16%" title="O rascunho da fatura preenche a quantidade desta linha com o número do extrato de armazenagem fechado do período (mês ou quinzena)">Vem do extrato</th>
             <th style="width:5%"></th>
           </tr>
@@ -12684,6 +12694,9 @@ function renderTTRow(qi, ii, item){
     </td>
     <td style="padding:5px 4px;text-align:center">
       <input type="checkbox" ${item.so_minimo?'checked':''} onchange="ttQuadros[${qi}].itens[${ii}].so_minimo=this.checked" style="width:15px;height:15px;cursor:pointer" title="Conta só para o faturamento mínimo (não é cobrada)">
+    </td>
+    <td style="padding:5px 4px;text-align:center">
+      <input type="checkbox" ${item.fora_teto?'checked':''} onchange="ttQuadros[${qi}].itens[${ii}].fora_teto=this.checked" style="width:15px;height:15px;cursor:pointer" title="Fica fora do teto de faturamento">
     </td>
     <td style="padding:4px 6px">${ttExtratoCelula(qi,ii,item)}</td>
     <td style="padding:5px 4px;text-align:center">
@@ -12767,6 +12780,8 @@ async function saveTabelaTarifaria(){
     indice_reajuste:getV('tt-indice')||null,
     cond_faturamento:getV('tt-cond-fat')||'Quinzenal',
     cond_fat_minimo:getV('tt-fat-minimo')||null,
+    cond_fat_teto:(function(){ var v=String(getV('tt-fat-teto')||'').replace(/[R$\s]/g,'').replace(/\./g,'').replace(',','.'); var n=parseFloat(v); return n>0?n:null; })(),   // v1.0.1462
+    cond_fat_teto_pedidos:(function(){ var n=parseInt(getV('tt-fat-teto-ped')||'',10); return n>0?n:null; })(),
     iss_incluso:ge('tt-iss')?.value==='sim',
     pis_aliquota:_fatPct(getV('tt-pis'))||null,
     cofins_aliquota:_fatPct(getV('tt-cofins'))||null,
@@ -13135,6 +13150,7 @@ function fatEntraNoMinimo(l){
   if(!l||l.is_complemento) return false;
   if(l.nota_debito) return l.entra_minimo===true;   // ND só conta marcada (ex.: locação que É o mínimo do contrato)
   if(l.so_minimo) return true;
+  if(l.is_teto_ajuste) return false;   // v1.0.1462
   // v1.0.1057: linha da tabela SEMPRE conta. O "não conta" só existe (e só vale) em linha manual/Extras.
   // Corrige faturas geradas na v1.0.1055, que gravaram entra_minimo=false em todas as linhas da tabela.
   if((l.manual===true)||(l.quadro==='Extras')) return l.entra_minimo!==false;
@@ -13467,13 +13483,14 @@ async function openFaturaEditor(id=null){
           fatLinhas=linhasSalvas;
         }
         // v1.0.1027: o complemento é recalculado (não volta como linha) e o rascunho recalcula os subtotais
-        fatLinhas=fatLinhas.filter(l=>!l.is_complemento);
+        fatLinhas=fatLinhas.filter(l=>!l.is_complemento&&!l.is_teto_ajuste);   // v1.0.1462: o ajuste ao teto também é recalculado
         if(f.status==='rascunho'||f.status==='aguardando') fatLinhas.forEach(l=>{ l.subtotal=fatSubtotalPuro(l); });
         renderLinhasFatura();
         recalcFatura();
       }
     }
     if(f.id&&f.periodo_inicio&&f.periodo_fim) fatRascunhoVivo(f);   // v1.0.1456: rascunho vivo + extrato
+    { const _tbT=tabelasTarifarias.find(t=>t.id===f.tabela_id); const _ti=fatTetoInfo(_tbT); if(_ti&&_ti.pedidos&&f.periodo_inicio&&f.periodo_fim){ fatTetoPedidosCarregar(f.cliente_id,String(f.periodo_inicio).slice(0,10),String(f.periodo_fim).slice(0,10)).then(function(){ if(faturaEditando&&faturaEditando.id===f.id) recalcFatura(); }); } }   // v1.0.1462
   } else {
     recalcFatura();
   }
@@ -14255,6 +14272,37 @@ function fatInvalidaSubtotal(){
   fatSubtotalOk=false;
   recalcFatura();
 }
+// v1.0.1462 · TETO CONTRATUAL (ex.: PE Digital, R$ 45.000 antes dos impostos até 30.000 pedidos) — é um máximo, não um mínimo.
+//   Fora do teto: Nota de Débito (locação), linhas "só mínimo", itens da tabela marcados Fora do teto, linha avulsa marcada
+//   ou que começa por "Compra" (insumos). Acima do limite de pedidos o teto não vale.
+var _fatTetoPed={};
+function fatTetoInfo(tab){ var v=tab&&Number(tab.cond_fat_teto); if(!(v>0)) return null; var pd=Number(tab.cond_fat_teto_pedidos)||0; return {valor:v,pedidos:pd>0?pd:null}; }
+function fatLinhaForaTeto(l,tab){
+  if(!l||l.nota_debito||l.so_minimo||l.is_complemento||l.is_teto_ajuste) return true;
+  if(l.fora_teto===true) return true; if(l.fora_teto===false) return false;
+  if((l.manual===true||l.quadro==='Extras')&&/^\s*compra/i.test(l.servico||'')) return true;
+  var js=[]; try{ js=Array.isArray(tab&&tab.tarifas)?tab.tarifas:JSON.parse((tab&&tab.tarifas)||'[]'); }catch(_e){ js=[]; }
+  return ttFtMapa(js)[String(l.servico||'').trim().toUpperCase()]===true;
+}
+function fatTetoKey(cli,ini,fim){ return cli+'|'+ini+'|'+fim; }
+async function fatTetoPedidosCarregar(cli,ini,fim){
+  var k=fatTetoKey(cli,ini,fim); if(_fatTetoPed[k]!=null) return _fatTetoPed[k];
+  try{ var n=await wmsRpc('ecom_pedidos_expedidos_count',{p_cliente:cli,p_ini:ini,p_fim:fim}); _fatTetoPed[k]=Number(n)||0; }catch(e){ _fatTetoPed[k]=null; }
+  return _fatTetoPed[k];
+}
+// devolve {ajuste, base, pedidos, info, motivo}
+function fatTetoCalc(linhas,tab,cli,ini,fim){
+  var info=fatTetoInfo(tab); if(!info) return null;
+  var base=(linhas||[]).filter(function(l){ return fatFaturavelNF(l)&&!fatLinhaForaTeto(l,tab); }).reduce(function(a,l){ return a+Number(l.subtotal||0); },0);
+  var ped=(cli&&ini&&fim)?_fatTetoPed[fatTetoKey(cli,ini,fim)]:undefined;
+  var r={info:info,base:Math.round(base*100)/100,pedidos:ped,ajuste:0,motivo:''};
+  if(info.pedidos&&ped===undefined){ r.motivo='contando os pedidos do período…'; return r; }
+  if(info.pedidos&&ped===null){ r.motivo='não foi possível contar os pedidos'; return r; }
+  if(info.pedidos&&ped>info.pedidos){ r.motivo=ped.toLocaleString('pt-BR')+' pedidos: acima do limite de '+info.pedidos.toLocaleString('pt-BR')+', o teto não se aplica'; return r; }
+  if(base>info.valor) r.ajuste=Math.round((base-info.valor)*100)/100;
+  return r;
+}
+function fatTetoLinha(aj,T){ return {quadro:'Ajuste',servico:'Ajuste ao teto contratual'+(T&&T.info?(' (R$ '+T.info.valor.toLocaleString('pt-BR',{minimumFractionDigits:2})+(T.info.pedidos?' até '+T.info.pedidos.toLocaleString('pt-BR')+' pedidos':'')+')'):''),unidade:'',preco_unitario:-aj,quantidade:1,subtotal:-aj,tipo:'unitario',is_teto_ajuste:true,pedidos:T&&T.pedidos}; }
 function fatMinInfo(tabela,baseServicos){
   var raw=tabela&&tabela.cond_fat_minimo;
   if(!raw) return null;
@@ -14286,8 +14334,10 @@ function recalcFatura(){
   }
 
   const _ndMin=fatNdMinimo(fatLinhas);            // v1.0.1058: mínimo cobrado em ND sai da NF
-  const _descMin=Math.min(_ndMin,subtotalLinhas+complemento);
-  const subtotal=Math.max(0,subtotalLinhas+complemento-_ndMin);       // base NF
+  const _fe=faturaEditando||{}, _T=fatTetoCalc(fatLinhas,tabela,getFatV('fat-cliente')||_fe.cliente_id,getFatV('fat-ini')||_fe.periodo_inicio,getFatV('fat-fim')||_fe.periodo_fim);   // v1.0.1462
+  const ajusteTeto=_T?_T.ajuste:0; window._fatTeto=_T;
+  const _descMin=Math.min(_ndMin,subtotalLinhas+complemento-ajusteTeto);
+  const subtotal=Math.max(0,subtotalLinhas+complemento-ajusteTeto-_ndMin);       // base NF
   const _imp=fatImpostosCalc(subtotal,tabela,issIncluso);
   const totalNF=_imp.bruto;                         // NF c/ impostos por dentro
   const total=totalNF+subtotalND;                   // total geral = NF + ND (ND sem imposto)
@@ -14335,6 +14385,7 @@ function recalcFatura(){
         <span style="color:var(--text2)">Subtotal (c/ mínimo):</span>
         <span style="font-weight:600;min-width:120px;text-align:right">${fmtV(subtotal)}</span>
       </div>`:''}
+      ${_T?`<div style="display:flex;gap:40px;font-size:13px"><span style="color:var(--text2)">(−) Ajuste ao teto contratual <span style="font-size:11px;color:var(--text3)">(${_T.motivo||((_T.pedidos!=null?_T.pedidos.toLocaleString('pt-BR')+' pedidos · ':'')+'teto '+fmtV(_T.info.valor)+(_T.info.pedidos?' até '+_T.info.pedidos.toLocaleString('pt-BR')+' pedidos':'')+' · base '+fmtV(_T.base))})</span>:</span><span style="font-weight:600;min-width:120px;text-align:right;color:var(--green-text)">${ajusteTeto>0?'− '+fmtV(ajusteTeto):fmtV(0)}</span></div>`:''}
       ${_descMin>0?`<div style="display:flex;gap:40px;font-size:13px"><span style="color:var(--text2)">(−) Faturamento mínimo em ND:</span><span style="font-weight:600;min-width:120px;text-align:right;color:var(--red-text)">− ${fmtV(_descMin)}</span></div>
       <div style="display:flex;gap:40px;font-size:13px;border-top:1px dashed var(--border);padding-top:6px"><span style="color:var(--text2)">Base da NF:</span><span style="font-weight:600;min-width:120px;text-align:right">${fmtV(subtotal)}</span></div>`:''}
       ${_minInfo?('<div style="display:flex;gap:40px;font-size:12px"><span style="color:var(--text3)">Faturamento mínimo'+(_minInfo.atingido?' (atingido)':(fatSubtotalOk?' (complementado)':' (pendente de subtotal)'))+':</span><span style="min-width:120px;text-align:right;color:var(--text3)">'+fmtV(_minInfo.valor)+'</span></div>'):''}
@@ -14400,7 +14451,8 @@ async function salvarFatura(status){
   const subtotalNF=fatLinhas.filter(fatFaturavelNF).reduce((s,l)=>s+Number(l.subtotal||0),0);
   const subtotalND=fatLinhas.filter(l=>l.nota_debito&&!l.so_minimo).reduce((s,l)=>s+Number(l.subtotal||0),0);
   const complemento=window._fatComplemento||0;
-  const subtotal=Math.max(0,subtotalNF+complemento-fatNdMinimo(fatLinhas));            // base NF (v1.0.1058: sem o mínimo cobrado em ND)
+  const _Tsv=fatTetoCalc(fatLinhas,tabelasTarifarias.find(t=>t.id===(getFatV('fat-tabela')||null)),clienteId,getFatV('fat-ini'),getFatV('fat-fim')), ajusteTeto=_Tsv?_Tsv.ajuste:0;   // v1.0.1462
+  const subtotal=Math.max(0,subtotalNF+complemento-ajusteTeto-fatNdMinimo(fatLinhas));            // base NF (v1.0.1058: sem o mínimo cobrado em ND)
   const issIncluso=ge('fat-iss-incluso')?.value==='sim';
   const _tabFat=tabelasTarifarias.find(t=>t.id===(getFatV('fat-tabela')||null));
   const _imp=fatImpostosCalc(subtotal,_tabFat,issIncluso);
@@ -14419,6 +14471,7 @@ async function salvarFatura(status){
       is_complemento:true,
     });
   }
+  if(ajusteTeto>0) linhasParaSalvar.push(fatTetoLinha(ajusteTeto,_Tsv));   // v1.0.1462
   // Rateio dos impostos por linha NF (proporcional ao subtotal) — relatório/DRE
   const _baseRat=subtotal>0?subtotal:0;
   linhasParaSalvar.forEach(function(l){
@@ -16664,7 +16717,14 @@ async function fatExtratoDados(f){
     var peds=await dbSelectAll('wms_pedidos','cliente_id=eq.'+cli+'&status=in.(embarcado,expedido,carregado,faturado)&embarcado_em=gte.'+ini+'T00:00:00-03:00&embarcado_em=lt.'+fatDiaSeg(fim)+'T00:00:00-03:00&select=id,numero_pedido,embarcado_em,tot_litragem&order=embarcado_em.asc').catch(function(){return [];})||[];
     lit={peds:peds,litros:Math.round(peds.reduce(function(a,p){return a+(Number(p.tot_litragem)||0);},0)*1000)/1000};
   }
-  return {capas:capas,conf:conf,servs:servs,pend:pend,precisaExt:precisaExt,ext:ext,diario:diario,lit:lit,ini:ini,fim:fim,tipoOp:tipoOp,
+  // v1.0.1462: coligadas que compõem o mínimo (ex.: Usiblend na Usiquímica) — subtotal da fatura delas no mesmo período
+  var colig=[], _cp=(function(){ var c=(clientes||[]).find(function(x){return x.id===cli;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return Array.isArray(pr.fatura_coligadas)?pr.fatura_coligadas:[]; })();
+  for(var ci=0;ci<_cp.length;ci++){
+    var cc=(clientes||[]).find(function(x){return x.id===_cp[ci];})||{}, fs=await dbSelect('faturamento','cliente_id=eq.'+_cp[ci]+'&periodo_inicio=eq.'+ini+'&status=not.in.(cancelado,reprovado)&select=id,numero_fatura,status,subtotal,periodo_fim').catch(function(){return [];})||[];
+    var fc=fs.find(function(x){ return String(x.periodo_fim).slice(0,10)===fim; })||fs[0]||null;
+    colig.push({cliente_id:_cp[ci],nome:cc.nome||'coligada',fatura:fc,valor:fc?Math.round((Number(fc.subtotal)||0)*100)/100:0,efetivada:!!(fc&&['rascunho','aguardando'].indexOf(fc.status)<0)});
+  }
+  return {capas:capas,conf:conf,servs:servs,pend:pend,precisaExt:precisaExt,ext:ext,diario:diario,lit:lit,ini:ini,fim:fim,tipoOp:tipoOp,colig:colig,
           periodoAberto:fim>=fatHojeISO(),litragem:fatCliLitragem(cli)};
 }
 // aplica nas linhas: zera o que veio de capa/extrato/litragem na última atualização e preenche de novo
@@ -16682,14 +16742,22 @@ function fatRascunhoAplicar(linhas,salvas,D){
       alvo.quantidade=String(Math.round(q*1000)/1000).replace('.',','); alvo.subtotal=Math.round(fatSubtotalPuro(alvo)*100)/100;
       alvo.litragem_origem={pedidos:D.lit.peds.length,litros:D.lit.litros}; }
   }
+  if(D.colig){   // v1.0.1462
+    for(var _i=linhas.length-1;_i>=0;_i--){ if(linhas[_i]&&linhas[_i].coligada_origem) linhas.splice(_i,1); }
+    D.colig.forEach(function(c){ if(!c.fatura) return;
+      linhas.push({quadro:'Extras',servico:'Coligada · '+c.nome+' ('+(c.fatura.numero_fatura||'')+')',unidade:'',preco_unitario:c.valor,quantidade:1,subtotal:c.valor,tipo:'unitario',manual:true,so_minimo:true,
+                   coligada_origem:{cliente_id:c.cliente_id,fatura_id:c.fatura.id,numero:c.fatura.numero_fatura,status:c.fatura.status}}); });
+  }
   return linhas;
 }
+function fatRascColigPend(D){ return ((D&&D.colig)||[]).filter(function(c){ return c.fatura&&!c.efetivada; }); }
 function fatRascPendTotal(D){ return D?(D.pend.operacao.length+D.pend.digitar.length+D.pend.conferir.length):0; }
 function fatRascBloqueio(D){
   if(!D) return 'o rascunho ainda está sendo atualizado';
   if(D.periodoAberto) return 'o período só termina em '+new Date(D.fim+'T00:00').toLocaleDateString('pt-BR');
   if(!D.litragem&&fatRascPendTotal(D)) return 'faltam '+fatRascPendTotal(D)+' capa(s) do período';
   if(D.precisaExt&&!(D.ext&&!D.ext.provisorio)) return 'o extrato de armazenagem do período não foi fechado (Financeiro › Armazenagem)';
+  var _cpd=fatRascColigPend(D); if(_cpd.length) return 'efetive antes a fatura da coligada '+_cpd.map(function(c){ return c.nome+' ('+(c.fatura.numero_fatura||'')+')'; }).join(', ')+', que compõe o mínimo';
   return '';
 }
 function fatRascPainelHtml(D){
@@ -16700,6 +16768,7 @@ function fatRascPainelHtml(D){
   return '<div style="background:'+cor+';color:'+tx+';border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
     +'<div style="flex:1;min-width:260px;line-height:1.55">'+(bl?('⚠ Para efetivar: '+bl+'.'):'✓ Pronta para efetivar. O faturamento mínimo entra na efetivação.')
     +(t?('<div style="color:var(--text2)">Capas pendentes: '+partes+(D.litragem?' · <i>cliente por litragem: não travam a fatura</i>':'')+'</div>'):'')
+    +(D.colig&&D.colig.length?'<div style="color:var(--text2);font-size:12px">Coligada no mínimo: '+D.colig.map(function(c){ return c.fatura?(ecomEsc(c.nome)+' '+ecomEsc(c.fatura.numero_fatura||'')+' · R$ '+c.valor.toLocaleString('pt-BR',{minimumFractionDigits:2})+' · '+(c.efetivada?'efetivada':'<b>ainda em rascunho</b>')):(ecomEsc(c.nome)+' · sem fatura no período'); }).join(' · ')+'</div>':'')
     +'<div style="color:var(--text2);font-size:12px">'+D.conf.length+' capa(s) conferida(s) somadas'+(ext?' · '+ext:'')+(D.lit?(' · '+D.lit.peds.length+' pedido(s) embarcado(s) · '+D.lit.litros.toLocaleString('pt-BR')+' L'):'')+'</div></div>'
     +'<button class="btn btn-sm" onclick="fatExtratoAbrir()">📊 Extrato da fatura</button>'
     +(t?'<button class="btn btn-sm" onclick="fatPendListaAbrir()">Ver capas pendentes</button>':'')
@@ -16719,7 +16788,7 @@ async function fatRascunhoVivo(f){
     box.innerHTML=fatRascPainelHtml(D);
   }catch(e){ box.innerHTML='<div style="background:var(--red-bg);color:var(--red-text);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px">Não foi possível atualizar o rascunho: '+ecomEsc(e.message||e)+'</div>'; }
 }
-function fatRascSoCapas(D){ return !!D&&!D.periodoAberto&&!D.litragem&&fatRascPendTotal(D)>0&&!(D.precisaExt&&!(D.ext&&!D.ext.provisorio)); }
+function fatRascSoCapas(D){ return !!D&&!D.periodoAberto&&!D.litragem&&fatRascPendTotal(D)>0&&!(D.precisaExt&&!(D.ext&&!D.ext.provisorio))&&!fatRascColigPend(D).length; }
 function fatRascPodeForcar(){ return ['admin','adm','gestor'].indexOf(profile&&profile.role)>=0; }
 function fatRascForcarModal(){
   portModal('Efetivar com capas pendentes',
@@ -16783,8 +16852,10 @@ async function fatRascunhosAtualizarTodos(){
   for(var i=0;i<lista.length;i++){
     var f=lista[i];
     try{
-      var D=await fatExtratoDados(f), L=fatRascunhoAplicar(fatLinhasDe(f).filter(function(l){ return !l.is_complemento; }),fatLinhasDe(f),D);
+      var D=await fatExtratoDados(f), L=fatRascunhoAplicar(fatLinhasDe(f).filter(function(l){ return !l.is_complemento&&!l.is_teto_ajuste; }),fatLinhasDe(f),D);
       L.forEach(function(l){ l.subtotal=Math.round(fatSubtotalPuro(l)*100)/100; });
+      { var _tbL=(tabelasTarifarias||[]).find(function(t){return t.id===f.tabela_id;}), _ini=String(f.periodo_inicio).slice(0,10), _fim=String(f.periodo_fim).slice(0,10);   // v1.0.1462: teto
+        if(fatTetoInfo(_tbL)){ await fatTetoPedidosCarregar(f.cliente_id,_ini,_fim); var _TL=fatTetoCalc(L,_tbL,f.cliente_id,_ini,_fim); if(_TL&&_TL.ajuste>0) L.push(fatTetoLinha(_TL.ajuste,_TL)); } }
       var nf=L.filter(fatFaturavelNF).reduce(function(a,l){ return a+Number(l.subtotal||0); },0), nd=L.filter(function(l){ return l.nota_debito&&!l.so_minimo; }).reduce(function(a,l){ return a+Number(l.subtotal||0); },0);
       var tab=(tabelasTarifarias||[]).find(function(t){return t.id===f.tabela_id;}), imp=fatImpostosCalc(Math.max(0,nf-fatNdMinimo(L)),tab,!!f.iss_incluso);
       var body={linhas:JSON.stringify(L),subtotal:Math.max(0,nf-fatNdMinimo(L)),total:imp.bruto+nd,iss_valor:imp.iss,pis_valor:imp.pis,cofins_valor:imp.cofins,impostos_total:imp.totalImpostos,valor_bruto:imp.bruto};
@@ -52110,6 +52181,11 @@ function wmsCliTabSaida(c){
         <div><div style="font-weight:600;font-size:12px">Baixa automática na portaria ao fechar o romaneio</div>
         <div style="font-size:10px;color:var(--text3)">Quando o romaneio é encerrado (com o prisma), o caminhão sai do pátio sozinho, com o horário do último bipe de embarque. Não precisa dar saída na portaria. O horário aparece para o cliente no portal.</div></div>
       </label>
+      <div style="margin-top:9px">
+        <div style="font-weight:600;font-size:12px">Coligadas que compõem o faturamento mínimo</div>
+        <div style="font-size:10px;color:var(--text3);margin-bottom:4px">O subtotal (antes dos impostos) da fatura da coligada no mesmo período entra como linha "só mínimo" nesta fatura. A coligada continua com a fatura própria. Ctrl+clique para escolher mais de uma.</div>
+        <select class="fi" id="wms-fat-coligadas" multiple size="3" style="height:auto">${(clientes||[]).filter(x=>x.id!==c.id&&x.company_id===c.company_id&&x.status!=='inativo').sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||''))).map(x=>`<option value="${x.id}" ${((wmsCliParam(c.id,'fatura_coligadas')||[]).indexOf(x.id)>=0)?'selected':''}>${ecomEsc(x.nome||'')}</option>`).join('')}</select>
+      </div>
       <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:9px">
         <input type="checkbox" id="wms-fat-litragem" ${wmsCliParam(c.id,'fatura_litragem')===true?'checked':''} style="margin-top:2px">
         <div><div style="font-weight:600;font-size:12px">Fatura por litragem (capas não travam a fatura)</div>
@@ -52284,6 +52360,9 @@ async function wmsSalvarParamCliente(clienteId){
     const se=ge('wms-saida-embarque');
     if(se){ const cA=clientes.find(x=>x.id===clienteId)||{}; let pa=cA.parametros; if(typeof pa==='string'){ try{ pa=JSON.parse(pa); }catch(_e){ pa={}; } }
       dados.parametros=Object.assign({},pa||{},dados.parametros||{},{saida_no_embarque:se.checked}); }
+    const fcol=ge('wms-fat-coligadas');   // v1.0.1462: coligadas no mínimo
+    if(fcol){ const cG=clientes.find(x=>x.id===clienteId)||{}; let pg=cG.parametros; if(typeof pg==='string'){ try{ pg=JSON.parse(pg); }catch(_e){ pg={}; } }
+      dados.parametros=Object.assign({},pg||{},dados.parametros||{},{fatura_coligadas:Array.from(fcol.selectedOptions||[]).map(o=>o.value)}); }
     const fl=ge('wms-fat-litragem');   // v1.0.1456
     if(fl){ const cF=clientes.find(x=>x.id===clienteId)||{}; let pf=cF.parametros; if(typeof pf==='string'){ try{ pf=JSON.parse(pf); }catch(_e){ pf={}; } }
       dados.parametros=Object.assign({},pf||{},dados.parametros||{},{fatura_litragem:fl.checked}); }
