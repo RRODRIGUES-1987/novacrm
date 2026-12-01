@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1462 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1463 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1462';
+const APP_VERSION='v1.0.1463';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -42582,7 +42582,9 @@ function invCxMontar(base){
     if(!b.referencia) return;
     var e=invNorm(b.endereco); if(!e) return;
     var p=invCxRefParse(b.referencia), q=parseFloat(b.qtde_saldo)||0;
-    (invCol.cxByEnd[e]=invCol.cxByEnd[e]||[]).push({key:e+'|'+(p.rg||p.ant||Math.random()),rg:p.rg,ant:p.ant,ref:b.referencia,cod:b.cod_produto||'',desc:b.desc_produto||'',qtd:q});
+    var _k=e+'|'+(p.rg||p.ant)+'|'+(b.cod_produto||'');   // v1.0.1463: a mesma caixa aparece uma vez só
+    if((invCol.cxByEnd[e]||[]).some(function(x){ return x.key===_k; })) return;
+    (invCol.cxByEnd[e]=invCol.cxByEnd[e]||[]).push({key:(p.rg||p.ant)?_k:(e+'|'+Math.random()),rg:p.rg,ant:p.ant,ref:b.referencia,cod:b.cod_produto||'',desc:b.desc_produto||'',qtd:q});
     (qtds[b.cod_produto]=qtds[b.cod_produto]||{})[q]=((qtds[b.cod_produto]||{})[q]||0)+1;
   });
   // caixa padrão do produto = o tamanho mais comum entre as caixas daquele SKU
@@ -42662,7 +42664,37 @@ function invCxBip(raw){
     if(y){ if(cx.extras.some(function(e){return e.key===y.key;})){ invCxMsg('aviso','RG '+(y.ant||y.rg)+' já registrado como a mais.'); invCxRefresh(); return; }
       cx.extras.push({key:y.key,rg:y.rg,ant:y.ant,cod:y.cod,desc:y.desc,qtd:y.qtd,de:ends[k]});
       invCxMsg('aviso','RG '+(y.ant||y.rg)+' · '+y.cod+' está no '+ends[k]+' no sistema — registrado como a mais aqui.'); invCxRefresh(); return; } }
-  invCxMsg('erro','Etiqueta '+s+' não identificada. Separe a caixa e conte-a em "Contar por produto".'); invCxRefresh();
+  invCxProcurarWms(cands, s);   // v1.0.1463: caixa fora da base: procura o RG no WMS e traz para este endereço
+}
+async function invCxProcurarWms(cands, s){
+  var cx=invCol.cx, dep=invCol.inv&&invCol.inv.cliente_id, cid=company&&company.id, pal=null, cont=[];
+  try{
+    for(var i=0;i<cands.length&&!pal;i++){ var n=String(cands[i]).replace(/^0+/,''); if(!/^\d+$/.test(n)) continue;
+      var r=await dbSelect('wms_pallets','company_id=eq.'+cid+'&rg=eq.'+n+(dep?'&depositante_id=eq.'+dep:'')+'&select=id,rg,endereco_id,endereco_codigo,status,galpao&limit=1'); if(r&&r[0]) pal=r[0]; }
+    if(!pal){ for(var j=0;j<cands.length&&!pal;j++){ var c=await dbSelect('wms_pallet_conteudo','status=eq.ativo&controles->>RG anterior=eq.'+encodeURIComponent(cands[j])+'&select=pallet_id&limit=1').catch(function(){return [];});
+        if(c&&c[0]){ var r2=await dbSelect('wms_pallets','id=eq.'+c[0].pallet_id+(dep?'&depositante_id=eq.'+dep:'')+'&select=id,rg,endereco_id,endereco_codigo,status,galpao'); if(r2&&r2[0]) pal=r2[0]; } } }
+    if(pal) cont=await dbSelect('wms_pallet_conteudo','pallet_id=eq.'+pal.id+'&status=eq.ativo&select=sku,descricao,qtd_fiscal,controles')||[];
+  }catch(e){ pal=null; }
+  if(!pal||!cont.length){ invCxMsg('erro','Etiqueta '+s+' não encontrada no WMS'+(pal?' (caixa sem saldo)':'')+'. Separe a caixa e conte-a em "Contar por produto".'); invCxRefresh(); return; }
+  var key='wms|'+pal.id;
+  if(cx.extras.some(function(e){ return e.key===key||(e.rg&&String(+e.rg)===String(pal.rg)); })){ invCxMsg('aviso','RG '+wmsRgFmt(pal.rg)+' já registrado aqui.'); invCxRefresh(); return; }
+  var ant=cont[0].controles&&(cont[0].controles['RG anterior']||cont[0].controles.rg_anterior);
+  cont.forEach(function(c,k){ cx.extras.push({key:key+(k?'|'+k:''),rg:String(pal.rg),ant:ant?String(ant):null,cod:c.sku,desc:c.descricao||'',qtd:Number(c.qtd_fiscal)||0,de:pal.endereco_codigo||'sem endereço',palletId:pal.id}); });
+  invCxMsg('aviso','RG '+(ant||wmsRgFmt(pal.rg))+' · '+cont[0].sku+' estava em '+(pal.endereco_codigo||'—')+': entra aqui e é movida para '+invCol.end+' ao encerrar o endereço.'); invCxRefresh();
+}
+// move para o endereço contado as caixas que estavam em outro lugar no sistema (de-para normal, com histórico)
+async function invCxMoverExtras(end, extras){
+  var cid=company&&company.id, dest=(await dbSelect('wms_enderecos','company_id=eq.'+cid+'&codigo=eq.'+encodeURIComponent(end)+'&select=id,codigo,galpao&limit=1').catch(function(){return [];})||[])[0];
+  if(!dest) return {mov:0,erro:'endereço '+end+' não está cadastrado no WMS'};
+  var feitos={}, n=0;
+  for(var i=0;i<extras.length;i++){ var x=extras[i], pid=x.palletId;
+    if(!pid&&x.rg){ var r=await dbSelect('wms_pallets','company_id=eq.'+cid+'&rg=eq.'+String(x.rg).replace(/^0+/,'')+'&select=id&limit=1').catch(function(){return [];}); pid=r&&r[0]&&r[0].id; }
+    if(!pid||feitos[pid]) continue; feitos[pid]=1;
+    var pal=(await dbSelect('wms_pallets','id=eq.'+pid+'&select=id,rg,endereco_id,endereco_codigo,galpao,status').catch(function(){return [];})||[])[0];
+    if(!pal||pal.endereco_id===dest.id) continue;
+    try{ await wmsMovMoverRg(pal,dest,'inventario'); n++; var mp=(wmsPallets||[]).find(function(p){return p.id===pid;}); if(mp){ mp.endereco_id=dest.id; mp.endereco_codigo=dest.codigo; } }catch(e){}
+  }
+  return {mov:n};
 }
 function invCxRefresh(){ var a=ge('cx-area'); if(a && invCol.end){ a.innerHTML=invCxArea(); } else invColRender(); }
 function invCxQtd(){
@@ -42676,7 +42708,7 @@ async function invCxConfirmar(){
   var falt=lista.filter(function(x){ return cx.lidas[x.key]==null; });
   var txt='Confirmar '+invCol.end+'?\n\nCaixas encontradas: '+(lista.length-falt.length)+' de '+lista.length
     +(falt.length?'\nFaltaram: '+falt.length+' ('+falt.slice(0,8).map(function(x){return x.ant||x.rg;}).join(', ')+(falt.length>8?'…':'')+')':'')
-    +(cx.extras.length?'\nA mais (de outro endereço): '+cx.extras.length:'')
+    +(cx.extras.length?'\nA mais (vêm de outro endereço e serão movidas para cá): '+cx.extras.length:'')
     +'\n\nAs caixas que faltaram contam como zero.';
   if(!confirm(txt)) return;
   var soma={}, desc={};
@@ -42685,7 +42717,9 @@ async function invCxConfirmar(){
   var itens=Object.keys(soma).map(function(c){ return {cod:c,desc:desc[c]||'',qtd:soma[c]}; });
   if(!itens.length) itens=[{cod:null,desc:'',qtd:0}];
   invCol.itens=itens;
+  var _end=invCol.end, _ext=cx.extras.slice();
   await invColConfirmar();
+  if(_ext.length){ var mv=await invCxMoverExtras(_end,_ext); if(typeof showToast==='function') showToast(mv.erro?('Caixas não movidas: '+mv.erro):(mv.mov+' caixa(s) movida(s) para '+_end),mv.erro?'red':'green'); }   // v1.0.1463
 }
 
 async function invColCarregar(id){
@@ -42812,11 +42846,21 @@ function invColLerEnd(){
   var i=ge('col-end'); if(!i)return;
   invColLerEndCode(i.value);
 }
+// v1.0.1463: a etiqueta do endereço sai como GALPÃO.RUA.POSIÇÃO.NÍVEL (C.A.001.1) e o cadastro/base usam o código (CA0011)
+function invColResolveEnd(code){
+  var c=invNorm(code), up=c.toUpperCase(), sem=up.replace(/[.\-\s\/]/g,'');
+  var tem=function(k){ return !!(invCol.baseByEnd[k]||invCol.fichaByEnd[k]||(invCol.cxByEnd&&invCol.cxByEnd[k])); };
+  if(tem(c)) return c; if(tem(up)) return up;
+  var e=(wmsEnderecos||[]).find(function(x){ var r=[x.galpao,x.rua,x.posicao,x.nivel].map(function(v){return String(v==null?'':v).trim().toUpperCase();}); return r.join('.')===up||r.join('')===sem||String(x.codigo||'').toUpperCase()===up; });
+  if(e&&e.codigo&&tem(String(e.codigo).toUpperCase())) return String(e.codigo).toUpperCase();
+  if(tem(sem)) return sem;
+  return (e&&e.codigo)?String(e.codigo).toUpperCase():(/[.]/.test(up)?sem:c);
+}
 function invColLerEndCode(raw){
   var msg=ge('col-msg'), i=ge('col-end');
   var code=invParseEnd(raw,invCol.parser)||invNorm(raw);
   if(!code){if(msg)msg.innerHTML='<span style="color:var(--red-text)">Etiqueta vazia.</span>';return;}
-  code=invNorm(code);
+  code=invColResolveEnd(code);
   { var _f=invCol.fichaByEnd[code]; invCol.rodada=Math.max(1,(_f&&Number(_f.rodada_liberada))||1);   // v1.0.1098: rodada da ficha
     if(invCol.contadosRod&&invCol.contadosRod[code]&&invCol.contadosRod[code][invCol.rodada]) invCol.contadosEnd[code]=1; else delete invCol.contadosEnd[code]; }
   if(invCol.contadosEnd[code]){
@@ -43166,14 +43210,16 @@ async function invWmsCarregar(force){
   if(!invData) return [];
   if(!force && _invWms.inv===invSel && _invWms.rows) return _invWms.rows;
   var cid=company&&company.id, dep=invData.cliente_id;
-  var pals=await invFetchAll('wms_pallets','company_id=eq.'+cid+'&depositante_id=eq.'+dep+'&endereco_id=not.is.null&select=id,rg,endereco_id,endereco_codigo,status')||[];
+  var pals=await invFetchAll('wms_pallets','company_id=eq.'+cid+'&depositante_id=eq.'+dep+'&endereco_id=not.is.null&select=id,rg,endereco_id,endereco_codigo,status&order=id.asc')||[];   // v1.0.1463: sem ordem a paginação repetia e pulava caixas
+  { var _vp={}; pals=pals.filter(function(p){ if(_vp[p.id]) return false; _vp[p.id]=1; return true; }); }
   pals=pals.filter(function(p){ return !/expedid|cancel|estorn|baixad|consum|vazio|inativ|carregad/i.test(String(p.status||'')); });
-  var ends=await invFetchAll('wms_enderecos','company_id=eq.'+cid+'&select=id,codigo,rua,posicao,nivel,galpao')||[];
+  var ends=await invFetchAll('wms_enderecos','company_id=eq.'+cid+'&select=id,codigo,rua,posicao,nivel,galpao&order=id.asc')||[];
   var em={}; ends.forEach(function(e){ em[e.id]=e; });
   var pm={}; pals.forEach(function(p){ pm[p.id]=p; });
   var ids=pals.map(function(p){return p.id;}), rows=[];
   for(var i=0;i<ids.length;i+=150){
-    var ct=await invFetchAll('wms_pallet_conteudo','pallet_id=in.('+ids.slice(i,i+150).join(',')+')&status=eq.ativo&select=pallet_id,sku,descricao,qtd_fiscal,un_fiscal,controles')||[];
+    var ct=await invFetchAll('wms_pallet_conteudo','pallet_id=in.('+ids.slice(i,i+150).join(',')+')&status=eq.ativo&select=id,pallet_id,sku,descricao,qtd_fiscal,un_fiscal,controles&order=id.asc')||[];
+    var _vc={}; ct=ct.filter(function(c){ if(_vc[c.id]) return false; _vc[c.id]=1; return true; });
     ct.forEach(function(c){
       var p=pm[c.pallet_id]; if(!p) return; var e=em[p.endereco_id]||{};
       var ant=c.controles&&(c.controles['RG anterior']||c.controles.rg_anterior);
