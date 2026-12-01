@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1456 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1457 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1456';
+const APP_VERSION='v1.0.1457';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -13125,7 +13125,7 @@ function fatLinhaOrigemTag(l){   // v1.0.1437
 function fatLinhaMinTag(l,gi){
   if(l.so_minimo) return '<div style="font-size:10.5px;color:var(--text3);margin-top:2px">n\u00e3o faturado \u00b7 conta s\u00f3 para o faturamento m\u00ednimo</div>';
   if(l.nota_debito) return '<label style="display:flex;gap:5px;align-items:center;font-size:10.5px;color:var(--text3);margin-top:3px;cursor:pointer"><input type="checkbox" '+(l.entra_minimo===true?'checked':'')+' onchange="fatLinhas['+gi+'].entra_minimo=this.checked;fatInvalidaSubtotal();recalcFatura()" style="width:13px;height:13px"> ND \u00b7 \u00e9 o faturamento m\u00ednimo (a NF cobra s\u00f3 o excedente)</label>';   // v1.0.1055
-  if(l.manual===true||l.quadro==='Extras') return '<label style="display:flex;gap:5px;align-items:center;font-size:10.5px;color:var(--text3);margin-top:3px;cursor:pointer"><input type="checkbox" '+(l.entra_minimo===true?'checked':'')+' onchange="fatLinhas['+gi+'].entra_minimo=this.checked;fatInvalidaSubtotal();recalcFatura()" style="width:13px;height:13px"> entra no faturamento m\u00ednimo</label>';
+  if(l.manual===true||l.quadro==='Extras') return '<label style="display:flex;gap:5px;align-items:center;font-size:10.5px;color:var(--text3);margin-top:3px;cursor:pointer"><input type="checkbox" '+(l.entra_minimo!==false?'checked':'')+' onchange="fatLinhas['+gi+'].entra_minimo=this.checked;fatInvalidaSubtotal();recalcFatura()" style="width:13px;height:13px"> entra no faturamento m\u00ednimo</label>';
   return '';
 }
 function addLinhaMinimo(){
@@ -14450,9 +14450,19 @@ async function salvarFaturaRascunho(){
   try{await salvarFatura('rascunho');alert('Rascunho salvo!');closeFaturaEditor();render();}
   catch(e){alert('Erro: '+e.message);}
 }
+// v1.0.1457: quem é gestor do Faturamento e criou/enviou a fatura não aprova a si mesmo — o nível do gestor fica registrado
+//   como aprovado na hora ("criada pelo próprio gestor"); os demais níveis (diretoria) continuam valendo.
+async function fatAutoAprovarGestor(id){
+  if(!id||!wfRotinaAtiva('fatura')) return false;
+  if(wfNivelPendente('fatura',id)!=='G'||!wfSouGestor(wfRotina('fatura').area)) return false;
+  await wfRegistrar('fatura',id,'G','aprovado','criada pelo próprio gestor do Faturamento');
+  if(wfNivelPendente('fatura',id)){ showToast('Nível do gestor dispensado (fatura sua) · segue para a diretoria','green'); render(); return true; }
+  await aprovarFatura(id,true); showToast('Fatura aprovada (criada pelo próprio gestor).','green'); return true;
+}
 async function enviarFaturaAprovacao(){
   if(!fatRascPodeEfetivar()) return;   // v1.0.1456
-  try{await salvarFatura('aguardando');alert('Enviado para aprovação!');closeFaturaEditor();render();}
+  try{await salvarFatura('aguardando'); var _fidE=faturaEditando&&faturaEditando.id; closeFaturaEditor();
+      if(!(await fatAutoAprovarGestor(_fidE))){ showToast('Enviado para aprovação.','green'); render(); } }
   catch(e){alert('Erro: '+e.message);}
 }
 async function salvarFaturaAprovar(){
@@ -14460,6 +14470,7 @@ async function salvarFaturaAprovar(){
   if(wfRotinaAtiva('fatura')){   // v1.0.1056: com workflow, salvar e aprovar = enviar e aprovar o nível de quem clicou
     if(faturaEditando&&faturaEditando.id&&faturaEditando.status==='aguardando'){ var _fid0=faturaEditando.id; closeFaturaEditor(); await aprovarFatura(_fid0); return; }   // já na fila: só aprova o nível (sem salvar, para não zerar a aprovação do gestor)
     try{ await salvarFatura('aguardando'); var _fid=faturaEditando&&faturaEditando.id; closeFaturaEditor();
+         if(await fatAutoAprovarGestor(_fid)) return;   // v1.0.1457: gestor não aprova a própria fatura
          if(_fid&&wfPodeAprovar('fatura',_fid)) await aprovarFatura(_fid); else { alert('Enviado para aprova\u00e7\u00e3o.'); render(); } }
     catch(e){ alert('Erro: '+e.message); }
     return;
@@ -16660,7 +16671,8 @@ function fatRascPainelHtml(D){
     +(t?('<div style="color:var(--text2)">Capas pendentes: '+partes+(D.litragem?' · <i>cliente por litragem: não travam a fatura</i>':'')+'</div>'):'')
     +'<div style="color:var(--text2);font-size:12px">'+D.conf.length+' capa(s) conferida(s) somadas'+(ext?' · '+ext:'')+(D.lit?(' · '+D.lit.peds.length+' pedido(s) embarcado(s) · '+D.lit.litros.toLocaleString('pt-BR')+' L'):'')+'</div></div>'
     +'<button class="btn btn-sm" onclick="fatExtratoAbrir()">📊 Extrato da fatura</button>'
-    +(t?'<button class="btn btn-sm" onclick="fatPendListaAbrir()">Ver capas pendentes</button>':'')+'</div>';
+    +(t?'<button class="btn btn-sm" onclick="fatPendListaAbrir()">Ver capas pendentes</button>':'')
+    +((fatRascSoCapas(D)&&fatRascPodeForcar())?'<button class="btn btn-sm" style="color:var(--amber-text);border-color:var(--amber-text)" onclick="fatRascForcarModal()" title="Gestor: efetivar deixando as capas pendentes de fora, com motivo registrado">Efetivar com justificativa</button>':'')+'</div>';
 }
 async function fatRascunhoVivo(f){
   var box=ge('fat-rasc-painel'); if(!box) return;
@@ -16676,8 +16688,24 @@ async function fatRascunhoVivo(f){
     box.innerHTML=fatRascPainelHtml(D);
   }catch(e){ box.innerHTML='<div style="background:var(--red-bg);color:var(--red-text);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px">Não foi possível atualizar o rascunho: '+ecomEsc(e.message||e)+'</div>'; }
 }
+function fatRascSoCapas(D){ return !!D&&!D.periodoAberto&&!D.litragem&&fatRascPendTotal(D)>0&&!(D.precisaExt&&!(D.ext&&!D.ext.provisorio)); }
+function fatRascPodeForcar(){ return ['admin','adm','gestor'].indexOf(profile&&profile.role)>=0; }
+function fatRascForcarModal(){
+  portModal('Efetivar com capas pendentes',
+    '<div style="font-size:12.5px;color:var(--text2);line-height:1.5">As '+fatRascPendTotal(_fatPend)+' capa(s) pendente(s) ficam fora desta fatura e continuam abertas. Use quando as quantidades foram apuradas por outro meio (ex.: mês já fechado à mão).</div>'
+    +'<div class="fg"><label class="fl">Motivo *</label><textarea class="fi" id="fat-forca-motivo" rows="3" placeholder="Ex.: outubro apurado pelas planilhas da operação; capas antigas não digitadas"></textarea></div>',
+    'fatRascForcarExec()',{saveLabel:'Efetivar',width:'480px',z:450});
+}
+function fatRascForcarExec(){
+  var m=(ge('fat-forca-motivo')||{}).value; m=String(m||'').trim();
+  if(m.length<5){ portErr('Escreva o motivo.'); return; }
+  window._fatRascForca={motivo:m,pendentes:fatRascPendTotal(_fatPend),capas:[].concat(_fatPend.pend.operacao,_fatPend.pend.digitar,_fatPend.pend.conferir).map(function(c){return c.numero;}),por:(profile&&profile.full_name)||(cu&&cu.email)||'',em:new Date().toISOString(),fatura_id:faturaEditando&&faturaEditando.id};
+  portClose(); salvarFaturaAprovar();
+}
 function fatRascPodeEfetivar(){
   var f=faturaEditando; if(!f||f.status!=='rascunho') return true;
+  var fo=window._fatRascForca;
+  if(fo&&fo.fatura_id===f.id&&fatRascSoCapas(_fatPend)&&fatRascPodeForcar()){ window._fatRascForca=null; var reg=Object.assign({},fo); delete reg.fatura_id; dbUpdate('faturamento',f.id,{efetivada_com_pendencia:reg}).catch(function(){}); return true; }
   var bl=fatRascBloqueio(_fatPend);
   if(bl){ showToast('Não dá para efetivar: '+bl+'.','red'); var b=ge('fat-rasc-painel'); if(b) b.scrollIntoView({behavior:'smooth',block:'center'}); return false; }
   return true;
@@ -16686,7 +16714,7 @@ function fatPendListaAbrir(){
   var D=_fatPend||_fatExt; if(!D) return;
   var bloco=function(lista,et){ if(!lista.length) return ''; var e=CAPA_ETAPAS[et]; return '<div style="margin:10px 0 4px;font-weight:700;font-size:12.5px;color:'+e.c+'">'+e.l+' · '+lista.length+'</div>'
     +lista.map(function(c){ return '<div style="display:flex;gap:10px;padding:5px 4px;border-top:1px solid var(--border);font-size:12.5px"><b style="font-family:monospace">'+ecomEsc(c.numero||'')+'</b><span>'+(c.tipo==='expedicao'?'Expedição':'Recebimento')+' · '+new Date(c.data_operacao+'T00:00').toLocaleDateString('pt-BR')+(c.doc?' · '+ecomEsc(c.doc):'')+(c.placa_cavalo?' · '+ecomEsc(c.placa_cavalo):'')+'</span>'+(c.status==='devolvida'?'<span style="color:var(--red-text)">devolvida</span>':'')+'</div>'; }).join(''); };
-  portModal('Capas pendentes do período',bloco(D.pend.operacao,'operacao')+bloco(D.pend.digitar,'digitar')+bloco(D.pend.conferir,'conferir'),'portClose()',{saveLabel:'Fechar',width:'620px'});
+  portModal('Capas pendentes do período',bloco(D.pend.operacao,'operacao')+bloco(D.pend.digitar,'digitar')+bloco(D.pend.conferir,'conferir'),'portClose()',{saveLabel:'Fechar',width:'620px',z:450});
 }
 async function fatExtratoAbrir(){
   var f=faturaEditando; if(!f||!f.id){ showToast('Salve a fatura antes de ver o extrato.','amber'); return; }
@@ -16713,7 +16741,7 @@ async function fatExtratoAbrir(){
     h+='<div style="font-weight:700;font-size:13px;margin:14px 0 6px">Diário de saldo · '+(D.ext&&!D.ext.provisorio?'extrato fechado':'provisório (calculado com as capas conferidas até agora)')+'</div><div style="max-height:30vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse"><tr><th '+th+'>Dia</th><th '+th+' align="right">Entradas</th><th '+th+' align="right">Saídas</th><th '+th+' align="right">Saldo pallets</th><th '+th+' align="right">Saldo em valor</th></tr>'
       +D.diario.map(function(d){ var p=pk&&d.dia===pk.dia; return '<tr'+(p?' style="background:var(--blue-bg)"':'')+'><td '+td+'>'+dbr(d.dia)+'</td><td '+tdr+'>'+(d.entradas||'—')+'</td><td '+tdr+'>'+(d.saidas||'—')+'</td><td '+tdr+'>'+(p?'<b>'+d.saldo+' · pico</b>':d.saldo)+'</td><td '+tdr+'>R$ '+fmt(d.valor)+'</td></tr>'; }).join('')+'</table></div>';
   }
-  portModal('Extrato da fatura '+(f.numero_fatura||''),h,'portClose()',{saveLabel:'Fechar',width:'820px'});
+  portModal('Extrato da fatura '+(f.numero_fatura||''),h,'portClose()',{saveLabel:'Fechar',width:'820px',z:450});
 }
 // atualiza todos os rascunhos (lista do faturamento): linhas, subtotal e total sem o mínimo
 async function fatRascunhosAtualizarTodos(){
@@ -33499,7 +33527,7 @@ function portProgress(atual,total,texto,sub){
 }
 function portModal(titulo,inner,salvarOnclick,opts){
   opts=opts||{};
-  const html=`<div class="modal-overlay portaria-modal">
+  const html=`<div class="modal-overlay portaria-modal"${opts.z?` style="z-index:${opts.z}"`:''}>
     <div class="modal" style="max-width:${opts.width||'520px'};width:95%">
       <div style="padding:20px;display:flex;flex-direction:column;gap:14px">
         <div style="font-size:16px;font-weight:600">${titulo}</div>
