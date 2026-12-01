@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1453 | Gerado: 2026-11-30 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1456 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1455';
+const APP_VERSION='v1.0.1456';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -3215,6 +3215,60 @@ function capaBarcodeDataUrl(numero){
   }catch(e){ return null; }
 }
 var _fcdLoaded=false, fcdDe='', fcdAte='', fcdCliAberto='';
+// v1.0.1456 · RECEBIMENTO DA CAPA NO FINANCEIRO (provisório: no futuro a capa nasce do embarque/desembarque)
+//   etapa: na operação (impressa e não entregue, ou devolvida) → no financeiro a digitar → a conferir → conferida
+var fcdModo='receber', _fcdRecebidas=0;
+function capaEtapa(c){
+  if(!c) return 'operacao';
+  if(c.status==='devolvida') return 'operacao';
+  if(c.status==='aberta') return c.recebida_fin_em?'digitar':'operacao';
+  if(c.status==='digitada'||c.status==='pendente_conferencia') return 'conferir';
+  if(c.status==='inutilizada') return 'inutilizada';
+  return 'ok';
+}
+var CAPA_ETAPAS={operacao:{l:'Na operação',bg:'var(--amber-bg)',c:'var(--amber-text)'},digitar:{l:'No financeiro · a digitar',bg:'var(--blue-bg)',c:'var(--blue-text)'},conferir:{l:'A conferir',bg:'#ede9fe',c:'#5b21b6'},ok:{l:'Conferida',bg:'var(--green-bg)',c:'var(--green-text)'},inutilizada:{l:'Inutilizada',bg:'var(--bg2)',c:'var(--text3)'}};
+async function fcdReceberCapas(lista){
+  var ids=(lista||[]).filter(function(c){ return c&&!c.recebida_fin_em&&(c.status==='aberta'||c.status==='devolvida'); }).map(function(c){ return c.id; });
+  if(!ids.length) return 0;
+  var agora=new Date().toISOString(), quem=(profile&&profile.full_name)||(cu&&cu.email)||'';
+  for(var i=0;i<ids.length;i+=100){
+    var r=await sbFetch('PATCH','/rest/v1/processo_capas?id=in.('+ids.slice(i,i+100).join(',')+')&recebida_fin_em=is.null',{recebida_fin_em:agora,recebida_fin_por:(cu&&cu.id)||null,recebida_fin_nome:quem},tok);
+    if(r&&r.ok===false) throw new Error((r.data&&r.data.message)||'erro ao gravar');
+  }
+  var set={}; ids.forEach(function(x){ set[x]=1; });
+  (capasProcesso||[]).forEach(function(c){ if(set[c.id]){ c.recebida_fin_em=agora; c.recebida_fin_nome=quem; } });
+  return ids.length;
+}
+async function fcdReceberPorCodigo(v){
+  var cod=capaCodigoLeitura(v); if(!cod) return;
+  var cands=fcdCandidatos(cod);
+  if(!cands.length){ await fcdCarregar(true); cands=fcdCandidatos(cod); }
+  if(!cands.length){ showToast('Capa '+cod+' não encontrada.','red'); return; }
+  var c=fcdEscolher(cands);
+  if(!c){ showToast('O código '+cod+' é de '+cands.length+' capas. Digite o número atual da capa.','amber'); return; }
+  if(c.recebida_fin_em){ showToast('Capa '+c.numero+' já recebida em '+new Date(c.recebida_fin_em).toLocaleString('pt-BR')+(c.recebida_fin_nome?' por '+c.recebida_fin_nome:'')+'.','amber'); return; }
+  if(c.status!=='aberta'&&c.status!=='devolvida'){ showToast('Capa '+c.numero+' já está '+((CAPA_ETAPAS[capaEtapa(c)]||{}).l||c.status).toLowerCase()+'.','amber'); return; }
+  try{ await fcdReceberCapas([c]); _fcdRecebidas++; showToast('✓ '+c.numero+' · '+(c.cliente_nome||'')+' recebida','green'); render(); }
+  catch(e){ showToast('Erro ao receber: '+(e.message||e),'red'); }
+}
+function fcdReceberLoteModal(){
+  var lista=(capasProcesso||[]).filter(function(c){ return c.data_operacao&&c.data_operacao>=fcdDe&&c.data_operacao<=fcdAte&&capaNaUnidade(c)&&capaEtapa(c)==='operacao'; })
+    .sort(function(a,b){ return String(a.cliente_nome||'').localeCompare(String(b.cliente_nome||''))||String(a.data_operacao).localeCompare(String(b.data_operacao)); });
+  if(!lista.length){ showToast('Nenhuma capa na operação neste período.','green'); return; }
+  var rows=lista.map(function(c){ return '<label style="display:flex;gap:8px;align-items:center;padding:6px 4px;border-top:1px solid var(--border);font-size:12.5px;cursor:pointer"><input type="checkbox" class="fcd-rl" value="'+c.id+'"><b style="font-family:monospace">'+ecomEsc(c.numero||'')+'</b><span>'+ecomEsc(c.cliente_nome||'')+'</span><span style="color:var(--text3)">'+new Date(c.data_operacao+'T00:00').toLocaleDateString('pt-BR')+(c.status==='devolvida'?' · devolvida':'')+'</span></label>'; }).join('');
+  portModal('Receber capas da operação · '+lista.length,
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Marque as capas que chegaram ao financeiro. O bipe faz o mesmo, uma a uma.</div>'
+    +'<label style="display:flex;gap:8px;font-size:12px;margin-bottom:4px;cursor:pointer"><input type="checkbox" onchange="document.querySelectorAll(\'.fcd-rl\').forEach(function(x){x.checked=this.checked;}.bind(this))"> Marcar todas</label>'
+    +'<div style="max-height:52vh;overflow:auto">'+rows+'</div>','fcdReceberLoteExec()',{saveLabel:'Confirmar recebimento',width:'620px'});
+}
+async function fcdReceberLoteExec(){
+  var ids={}; document.querySelectorAll('.fcd-rl:checked').forEach(function(x){ ids[x.value]=1; });
+  var lista=(capasProcesso||[]).filter(function(c){ return ids[c.id]; });
+  if(!lista.length){ portErr('Marque ao menos uma capa.'); return; }
+  portSaving();
+  try{ var n=await fcdReceberCapas(lista); portClose(); showToast(n+' capa(s) recebida(s) no financeiro.','green'); render(); }
+  catch(e){ portErr('Erro: '+(e.message||e)); }
+}
 function fcdNorm(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim(); }
 async function fcdCarregar(forcar){
   if(_fcdLoaded&&!forcar) return;
@@ -3346,45 +3400,51 @@ function rFatCapasDigitar(){
   var porCli={};
   noPer.forEach(function(c){
     var k=c.cliente_id||c.cliente_nome||'?';
-    var g=porCli[k]||(porCli[k]={nome:c.cliente_nome||'\u2014',pend:[],dig:0,fat:0});
+    var g=porCli[k]||(porCli[k]={nome:c.cliente_nome||'\u2014',pend:[],dig:0,fat:0,op:0,fin:0});
     if(c.status==='inutilizada') return;   // v1.0.1067
-    if(c.status==='aberta'||c.status==='devolvida') g.pend.push(c); else if(c.status==='digitada'||c.status==='pendente_conferencia') g.dig++; else if(c.status==='conferida'||c.status==='faturada') g.fat++;   // v1.0.1066
+    if(c.status==='aberta'||c.status==='devolvida'){ g.pend.push(c); if(capaEtapa(c)==='operacao') g.op++; else g.fin++; } else if(c.status==='digitada'||c.status==='pendente_conferencia') g.dig++; else if(c.status==='conferida'||c.status==='faturada') g.fat++;   // v1.0.1066 · v1.0.1456: na operação × no financeiro
   });
   var grupos=Object.keys(porCli).map(function(k){ return Object.assign({k:k},porCli[k]); })
     .sort(function(a,b){ return b.pend.length-a.pend.length||String(a.nome).localeCompare(String(b.nome)); });
-  var totPend=grupos.reduce(function(s,g){return s+g.pend.length;},0);
+  var totPend=grupos.reduce(function(s,g){return s+g.pend.length;},0), totOp=grupos.reduce(function(s,g){return s+g.op;},0), totFin=grupos.reduce(function(s,g){return s+g.fin;},0), totConf=grupos.reduce(function(s,g){return s+g.dig;},0);
   var linhas=grupos.map(function(g){
     var velha=g.pend.slice().sort(function(a,b){return String(a.data_operacao).localeCompare(String(b.data_operacao));})[0];
     var dias=velha?Math.round((hoje-new Date(velha.data_operacao+'T00:00'))/864e5):0;
-    var bdg=g.pend.length?'<span class="bdg" style="background:var(--amber-bg);color:var(--amber-text)">'+g.pend.length+' pendente(s)</span>':'<span class="bdg" style="background:var(--green-bg);color:var(--green-text)">em dia</span>';
+    var bdg=g.op?'<span class="bdg" style="background:var(--amber-bg);color:var(--amber-text)">'+g.op+'</span>':'<span style="color:var(--text3)">\u2014</span>';
+    var bdgFin=g.fin?'<span class="bdg" style="background:var(--blue-bg);color:var(--blue-text)">'+g.fin+'</span>':'<span style="color:var(--text3)">\u2014</span>';
     var aberto=fcdCliAberto===g.k;
     var det='';
     if(aberto){
       var capas=noPer.filter(function(c){return (c.cliente_id||c.cliente_nome||'?')===g.k;}).sort(function(a,b){ return String(a.data_operacao).localeCompare(String(b.data_operacao)) || ((a.tipo==='expedicao'?1:0)-(b.tipo==='expedicao'?1:0)) || String(a.numero||'').localeCompare(String(b.numero||''),'pt-BR',{numeric:true}); });   // v1.0.1359: dentro de cada dia, REC primeiro e depois EXP
-      det='<tr><td colspan="5" style="padding:0 8px 10px"><div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">'+capas.map(function(c){
-        var st=CAPA_STATUS[c.status]||CAPA_STATUS.aberta;
+      det='<tr><td colspan="6" style="padding:0 8px 10px"><div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">'+capas.map(function(c){
+        var st=c.status==='inutilizada'?CAPA_STATUS.inutilizada:(CAPA_ETAPAS[capaEtapa(c)]||CAPA_STATUS.aberta);   // v1.0.1456: etapa (na operação / no financeiro)
         return '<div onclick="capaViewId=\''+c.id+'\';render()" style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-top:1px solid var(--border);cursor:pointer;font-size:12.5px">'
           +'<b style="font-family:monospace">'+(c.numero||'')+'</b><span style="color:var(--text2)">'+(c.tipo==='expedicao'?'Expedi\u00e7\u00e3o':'Recebimento')+' \u00b7 '+new Date(c.data_operacao+'T00:00').toLocaleDateString('pt-BR')+(c.doc?' \u00b7 '+c.doc:'')+(c.placa_cavalo?' \u00b7 '+c.placa_cavalo:'')+'</span>'
           +'<span class="bdg" style="margin-left:auto;background:'+st.bg+';color:'+st.c+'">'+st.l+'</span></div>';
       }).join('')+'</div></td></tr>';
     }
     return '<tr style="border-top:1px solid var(--border);cursor:pointer" onclick="fcdCliAberto=(fcdCliAberto===\''+String(g.k).replace(/'/g,"")+'\'?\'\':\''+String(g.k).replace(/'/g,"")+'\');render()">'
-      +'<td style="padding:9px 8px"><b>'+g.nome+'</b></td><td style="padding:9px 8px">'+bdg+'</td><td style="padding:9px 8px">'+g.dig+'</td><td style="padding:9px 8px">'+(g.fat||'\u2014')+'</td>'
+      +'<td style="padding:9px 8px"><b>'+g.nome+'</b></td><td style="padding:9px 8px">'+bdg+'</td><td style="padding:9px 8px">'+bdgFin+'</td><td style="padding:9px 8px">'+(g.dig||'\u2014')+'</td><td style="padding:9px 8px">'+(g.fat||'\u2014')+'</td>'
       +'<td style="padding:9px 8px;font-size:12px;'+(dias>3?'color:var(--red-text)':'color:var(--text2)')+'">'+(velha?'h\u00e1 '+dias+' dia(s) \u00b7 '+velha.numero:'\u2014')+'</td></tr>'+det;
-  }).join('')||'<tr><td colspan="5" style="padding:24px;text-align:center;color:var(--text3)">Nenhuma capa com data de opera\u00e7\u00e3o no per\u00edodo.</td></tr>';
+  }).join('')||'<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--text3)">Nenhuma capa com data de opera\u00e7\u00e3o no per\u00edodo.</td></tr>';
   setTimeout(function(){ var i=ge('fcd-scan'); if(i) i.focus(); },50);
   return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">'
     +'<div style="flex:1;min-width:260px;display:flex;align-items:center;gap:8px;border:2px solid var(--blue-text);border-radius:10px;padding:0 12px;background:var(--bg)">'
     +'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14"/></svg>'
-    +'<input id="fcd-scan" placeholder="Bipe o c\u00f3digo da capa para digitar\u2026" onkeydown="if(event.key===\'Enter\'){event.preventDefault();fcdAbrirPorCodigo(this.value);this.value=\'\';}" style="border:none;outline:none;background:none;flex:1;padding:11px 0;font-size:14px"></div>'
+    +'<span style="display:flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;font-size:12px">'
+      +'<button onclick="fcdModo=\'receber\';render()" style="border:none;padding:5px 10px;cursor:pointer;'+(fcdModo==='receber'?'background:var(--blue-text);color:#fff;font-weight:700':'background:var(--bg2);color:var(--text2)')+'">Receber</button>'
+      +'<button onclick="fcdModo=\'digitar\';render()" style="border:none;padding:5px 10px;cursor:pointer;'+(fcdModo==='digitar'?'background:var(--blue-text);color:#fff;font-weight:700':'background:var(--bg2);color:var(--text2)')+'">Digitar</button></span>'
+    +'<input id="fcd-scan" placeholder="'+(fcdModo==='receber'?'Bipe a capa que chegou da opera\u00e7\u00e3o\u2026':'Bipe o c\u00f3digo da capa para digitar\u2026')+'" onkeydown="if(event.key===\'Enter\'){event.preventDefault();if(fcdModo===\'receber\')fcdReceberPorCodigo(this.value);else fcdAbrirPorCodigo(this.value);this.value=\'\';}" style="border:none;outline:none;background:none;flex:1;padding:11px 0;font-size:14px">'
+    +(fcdModo==='receber'&&_fcdRecebidas?'<span class="bdg" style="background:var(--green-bg);color:var(--green-text)">'+_fcdRecebidas+' recebida(s) agora</span>':'')+'</div>'
+    +'<button class="btn btn-sm" onclick="fcdReceberLoteModal()">\u2714 Receber em lote</button>'
     +'<label style="font-size:12px;color:var(--text3)">de <input class="fi" type="date" value="'+fcdDe+'" onchange="fcdDe=this.value;render()" style="width:auto;height:34px"></label>'
     +'<label style="font-size:12px;color:var(--text3)">at\u00e9 <input class="fi" type="date" value="'+fcdAte+'" onchange="fcdAte=this.value;render()" style="width:auto;height:34px"></label>'
     +'<button class="btn btn-sm" onclick="fcdCarregar(true).then(render)">\u21bb Atualizar</button>'
     +'<button class="btn btn-sm" style="border-color:var(--blue-text);color:var(--blue-text)" onclick="capaOcrLote()">📷 Ler capas em lote</button>'
     +'<button class="btn btn-sm" onclick="capaOcrFila()">Fila de revisão'+(capaOcrPend?' <span class="bdg" style="background:var(--amber-bg);color:var(--amber-text)">'+capaOcrPend+'</span>':'')+'</button></div>'
-    +'<div style="font-size:12.5px;color:var(--text2);margin-bottom:8px"><b style="color:var(--text)">'+noPer.length+'</b> capa(s) no per\u00edodo \u00b7 <b style="color:'+(totPend?'var(--amber-text)':'var(--green-text)')+'">'+totPend+'</b> impressa(s) aguardando digita\u00e7\u00e3o</div>'
+    +'<div style="font-size:12.5px;color:var(--text2);margin-bottom:8px"><b style="color:var(--text)">'+noPer.length+'</b> capa(s) no per\u00edodo \u00b7 <b style="color:'+(totOp?'var(--amber-text)':'var(--green-text)')+'">'+totOp+'</b> na opera\u00e7\u00e3o \u00b7 <b style="color:var(--blue-text)">'+totFin+'</b> no financeiro a digitar \u00b7 <b style="color:#5b21b6">'+totConf+'</b> a conferir</div>'
     +'<div style="overflow:auto;border:1px solid var(--border);border-radius:12px"><table style="width:100%;border-collapse:collapse;font-size:13px">'
-    +'<thead><tr style="text-align:left;background:var(--bg2);color:var(--text2);font-size:11.5px"><th style="padding:8px">Cliente</th><th style="padding:8px">A digitar / devolvidas</th><th style="padding:8px">A conferir</th><th style="padding:8px">Conferidas / faturadas</th><th style="padding:8px">Mais antiga pendente</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    +'<thead><tr style="text-align:left;background:var(--bg2);color:var(--text2);font-size:11.5px"><th style="padding:8px">Cliente</th><th style="padding:8px" title="Impressas e ainda não entregues ao financeiro, ou devolvidas à operação">Na operação</th><th style="padding:8px" title="Recebidas pelo financeiro e ainda não digitadas">No financeiro · a digitar</th><th style="padding:8px">A conferir</th><th style="padding:8px">Conferidas / faturadas</th><th style="padding:8px">Mais antiga pendente</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
     +'<div style="font-size:11.5px;color:var(--text3);margin-top:8px">Clique no cliente para ver as capas. S\u00f3 as capas <b>conferidas</b> entram nas quantidades da fatura; cliente com capa do per\u00edodo n\u00e3o conferida n\u00e3o gera fatura.</div>';
 }
 // v1.0.1152: o papel das 86 capas renumeradas traz o número ANTIGO (numero_anterior). O bipe aceita os dois e,
@@ -12829,6 +12889,7 @@ function fatLinhasDe(f){
 // o que ainda falta nesta fatura — some quando ela sai do rascunho
 function fatPendencia(f){
   if(!f||['rascunho','aguardando'].indexOf(f.status)<0) return null;
+  if(f.status==='rascunho'&&f._bloq) return f._bloq;   // v1.0.1456: calculado em "Atualizar rascunhos"
   var lin=fatLinhasDe(f);
   if(!lin.length) return null;
   var comQtd=lin.filter(function(l){ var q=String(l.quantidade||'').trim(); return q!==''&&q!=='0'; }).length;
@@ -12900,7 +12961,7 @@ function rFaturamento(){
   const pendAprov=faturamento.filter(f=>f.status==='aguardando').length;
   const totalAutorizado=faturamento.filter(f=>['autorizado','faturado','nfse_emitida'].includes(f.status)).reduce((s,f)=>s+Number(f.total||0),0);
   // competência mais recente presente na base — é a que está sendo faturada
-  const _comps=faturamento.map(f=>fatCompetencia(f)).filter(Boolean)
+  const _comps=faturamento.filter(f=>!(f.status==='rascunho'&&String(f.periodo_fim||'')>=hojeLocalISO())).map(f=>fatCompetencia(f)).filter(Boolean)   // v1.0.1456: rascunho do período em curso não muda a competência que está sendo faturada
     .map(c=>c.slice(3)+'-'+c.slice(0,2)).sort();
   const _compAtual=_comps.length?_comps[_comps.length-1]:'';
   const _compLabel=_compAtual?(_compAtual.slice(5,7)+'/'+_compAtual.slice(0,4)):'—';
@@ -13189,6 +13250,7 @@ async function openFaturaEditor(id=null){
       </div>
     </div>
 
+    <div id="fat-rasc-painel"></div>
     <!-- Identificação -->
     <div style="background:var(--bg);border-radius:10px;padding:18px;margin-bottom:14px;border:1px solid var(--border)">
       <div style="font-size:14px;font-weight:600;margin-bottom:12px">Identificação</div>
@@ -13380,6 +13442,7 @@ async function openFaturaEditor(id=null){
         recalcFatura();
       }
     }
+    if(f.id&&f.periodo_inicio&&f.periodo_fim) fatRascunhoVivo(f);   // v1.0.1456: rascunho vivo + extrato
   } else {
     recalcFatura();
   }
@@ -14388,10 +14451,12 @@ async function salvarFaturaRascunho(){
   catch(e){alert('Erro: '+e.message);}
 }
 async function enviarFaturaAprovacao(){
+  if(!fatRascPodeEfetivar()) return;   // v1.0.1456
   try{await salvarFatura('aguardando');alert('Enviado para aprovação!');closeFaturaEditor();render();}
   catch(e){alert('Erro: '+e.message);}
 }
 async function salvarFaturaAprovar(){
+  if(!fatRascPodeEfetivar()) return;   // v1.0.1456
   if(wfRotinaAtiva('fatura')){   // v1.0.1056: com workflow, salvar e aprovar = enviar e aprovar o nível de quem clicou
     if(faturaEditando&&faturaEditando.id&&faturaEditando.status==='aguardando'){ var _fid0=faturaEditando.id; closeFaturaEditor(); await aprovarFatura(_fid0); return; }   // já na fila: só aprova o nível (sem salvar, para não zerar a aprovação do gestor)
     try{ await salvarFatura('aguardando'); var _fid=faturaEditando&&faturaEditando.id; closeFaturaEditor();
@@ -16291,6 +16356,7 @@ function rFatProgramacao(){
     html += '<div style="display:flex;gap:8px">';
     html += '<button class="btn" onclick="gerarSugestoesProg()" title="Varre as tabelas tarifárias vigentes e cadastra os clientes que faltam na programação">✨ Cadastrar clientes na programação</button>';
     html += '<button class="btn btn-p" onclick="fatGerarAbrir()" title="Cria os rascunhos de fatura do mês a partir da programação">🧾 Abrir rascunhos do mês</button>';
+    html += '<button class="btn" onclick="fatRascunhosAtualizarTodos()" title="Puxa para todos os rascunhos as capas conferidas, o extrato e a litragem e mostra o que falta para efetivar">↻ Atualizar rascunhos</button>';
     // programação quase vazia era a causa de "0 faturas a criar" sem explicação
     try{
       var _cidP=company?company.id:null;
@@ -16520,6 +16586,158 @@ function fgAchaExistente(clienteId,ini,fim,tipoOp){
   });
 }
 
+// ═══ v1.0.1456 · RASCUNHO VIVO — o rascunho nasce no 1º dia do período (job no banco) e, a cada abertura,
+//   puxa as capas conferidas, o extrato de armazenagem (provisório até fechar) e a litragem expedida (cliente por litragem).
+//   Efetivar só com o período encerrado, sem capa pendente (exceto cliente por litragem) e com o extrato fechado.
+var _fatPend=null, _fatExt=null;
+function fatCliLitragem(cli){ var c=(clientes||[]).find(function(x){return x.id===cli;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr.fatura_litragem===true; }
+function fatOpArmz(cli,tipoOp){ var ops=armzOpsDe(cli)||[]; if(!ops.length) return ''; var nz=function(s){ return String(s||'').replace(/\s+/g,' ').trim().toUpperCase(); }; var o=ops.find(function(x){ return nz(x.nome)===nz(tipoOp); }); return o?o.id:(ops.length===1?ops[0].id:''); }
+function fatHojeISO(){ return hojeLocalISO(); }
+function fatDiaSeg(iso){ var p=String(iso).split('-'), d=new Date(+p[0],+p[1]-1,+p[2]+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+async function fatExtratoDados(f){
+  var cli=f.cliente_id, ini=String(f.periodo_inicio||'').slice(0,10), fim=String(f.periodo_fim||'').slice(0,10), tipoOp=f.tipo_operacao||'';
+  if(!cli||!ini||!fim) throw new Error('fatura sem cliente ou período');
+  var capas=await dbSelectAll('processo_capas','company_id=eq.'+company.id+'&or=(cliente_id.eq.'+cli+',pagador_id.eq.'+cli+')&data_operacao=gte.'+ini+'&data_operacao=lte.'+fim+'&status=neq.inutilizada&select=id,numero,tipo,status,data_operacao,cliente_id,pagador_id,cliente_nome,tipo_operacao,fatura_id,recebida_fin_em,placa_cavalo,doc&order=data_operacao.asc,numero.asc')||[];
+  capas=capas.filter(function(c){ return (c.pagador_id||c.cliente_id)===cli&&(!tipoOp||!c.tipo_operacao||c.tipo_operacao===tipoOp)&&(!c.fatura_id||c.fatura_id===f.id); });
+  var conf=capas.filter(function(c){ return c.status==='conferida'||(c.status==='faturada'&&c.fatura_id===f.id); }), servs=[];
+  for(var i=0;i<conf.length;i+=100){ var r=await dbSelectAll('processo_capa_servicos','capa_id=in.('+conf.slice(i,i+100).map(function(c){return c.id;}).join(',')+')&order=ordem.asc').catch(function(){return [];}); servs=servs.concat(r||[]); }
+  var pend={operacao:[],digitar:[],conferir:[]};
+  capas.forEach(function(c){ var e=capaEtapa(c); if(pend[e]) pend[e].push(c); });
+  // armazenagem: extrato fechado ou o cálculo do dia (provisório)
+  var tab=(tabelasTarifarias||[]).find(function(t){return t.id===f.tabela_id;}), precisaExt=!!(tab&&fgTabTemExtrato(tab)), ext=null, diario=null;
+  try{
+    await fcdCarregar(true);
+    if(typeof _armzLoaded==='undefined'||!_armzLoaded) await armzCarregar();
+    if(armzOpsDe(cli)===undefined) await armzOpsCarregar(cli);
+    var op=fatOpArmz(cli,tipoOp), comp=ini.slice(0,7), q=fgPerQz({ini:ini,fim:fim});
+    var N=armzNumerosFechados(cli,op,comp,q);
+    var R=armzR(cli,comp,op,q);
+    diario=(R&&R.dias)||[];
+    if(N) ext=N;
+    else if(R&&R.pico&&R.pico.dia){ ext={pico:Number(R.pico.pallets)||0,picoV:Math.round((Number((R.picoV||{}).valor)||0)*100)/100,ent:Number(R.totE)||0,sai:Number(R.totS)||0,palletDia:diario.reduce(function(a,d){return a+(Number(d.saldo)||0);},0),fechado_em:null,provisorio:true}; }
+  }catch(_ae){ console.warn('extrato da fatura',_ae); }
+  // litragem expedida (pedidos embarcados no período)
+  var lit=null;
+  if(fatCliLitragem(cli)){
+    var peds=await dbSelectAll('wms_pedidos','cliente_id=eq.'+cli+'&status=in.(embarcado,expedido,carregado,faturado)&embarcado_em=gte.'+ini+'T00:00:00-03:00&embarcado_em=lt.'+fatDiaSeg(fim)+'T00:00:00-03:00&select=id,numero_pedido,embarcado_em,tot_litragem&order=embarcado_em.asc').catch(function(){return [];})||[];
+    lit={peds:peds,litros:Math.round(peds.reduce(function(a,p){return a+(Number(p.tot_litragem)||0);},0)*1000)/1000};
+  }
+  return {capas:capas,conf:conf,servs:servs,pend:pend,precisaExt:precisaExt,ext:ext,diario:diario,lit:lit,ini:ini,fim:fim,tipoOp:tipoOp,
+          periodoAberto:fim>=fatHojeISO(),litragem:fatCliLitragem(cli)};
+}
+// aplica nas linhas: zera o que veio de capa/extrato/litragem na última atualização e preenche de novo
+function fatRascunhoAplicar(linhas,salvas,D){
+  var k=function(x){ return [x.servico,x.quadro,x.unidade||'',String(x.preco_unitario||'')].join('§'); };
+  var auto={}; (salvas||[]).forEach(function(l){ if(l.capas_origem||l.extrato_origem||l.litragem_origem) auto[k(l)]=1; });
+  linhas.forEach(function(l){ delete l.capas_origem; delete l.capas_ambiguo; delete l.extrato_origem; delete l.litragem_origem; if(auto[k(l)]){ l.quantidade=''; l.subtotal=0; } });
+  var soma={}, usadas={};
+  D.conf.forEach(function(c){ D.servs.filter(function(sv){return sv.capa_id===c.id&&sv.realizado&&Number(sv.quantidade)>0;}).forEach(function(sv){ var kk=fcdNorm(sv.servico); soma[kk]=(soma[kk]||0)+Number(sv.quantidade); (usadas[kk]=usadas[kk]||[]).push(c.numero); }); });
+  fcdAplicarNasLinhas(linhas,{soma:soma,usadas:usadas});
+  if(D.ext) armzAplicarNasLinhas(linhas,{extrato:D.ext,tipoOp:D.tipoOp||'',per:{ini:D.ini,fim:D.fim}});
+  if(D.lit){
+    var alvo=linhas.find(function(l){ return /litro/i.test(l.servico||'')&&!l.so_minimo; })||linhas.find(function(l){ return /m3|m³|litro/i.test(l.unidade||'')&&!l.so_minimo; });
+    if(alvo){ var m3=/m3|m³/i.test(alvo.unidade||''), q=m3?Math.round(D.lit.litros)/1000:D.lit.litros;
+      alvo.quantidade=String(Math.round(q*1000)/1000).replace('.',','); alvo.subtotal=Math.round(fatSubtotalPuro(alvo)*100)/100;
+      alvo.litragem_origem={pedidos:D.lit.peds.length,litros:D.lit.litros}; }
+  }
+  return linhas;
+}
+function fatRascPendTotal(D){ return D?(D.pend.operacao.length+D.pend.digitar.length+D.pend.conferir.length):0; }
+function fatRascBloqueio(D){
+  if(!D) return 'o rascunho ainda está sendo atualizado';
+  if(D.periodoAberto) return 'o período só termina em '+new Date(D.fim+'T00:00').toLocaleDateString('pt-BR');
+  if(!D.litragem&&fatRascPendTotal(D)) return 'faltam '+fatRascPendTotal(D)+' capa(s) do período';
+  if(D.precisaExt&&!(D.ext&&!D.ext.provisorio)) return 'o extrato de armazenagem do período não foi fechado (Financeiro › Armazenagem)';
+  return '';
+}
+function fatRascPainelHtml(D){
+  var t=fatRascPendTotal(D), bl=fatRascBloqueio(D), b=function(n,l,cor){ return n?('<b style="color:'+cor+'">'+n+'</b> '+l):''; };
+  var partes=[b(D.pend.operacao.length,'na operação','var(--amber-text)'),b(D.pend.digitar.length,'no financeiro a digitar','var(--blue-text)'),b(D.pend.conferir.length,'a conferir','#5b21b6')].filter(Boolean).join(' · ');
+  var ext=D.precisaExt?(D.ext?(D.ext.provisorio?'extrato <b>provisório</b> (mês aberto)':'extrato <b>fechado</b>'):'extrato sem movimento'):'';
+  var cor=bl?'var(--amber-bg)':'var(--green-bg)', tx=bl?'var(--amber-text)':'var(--green-text)';
+  return '<div style="background:'+cor+';color:'+tx+';border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+    +'<div style="flex:1;min-width:260px;line-height:1.55">'+(bl?('⚠ Para efetivar: '+bl+'.'):'✓ Pronta para efetivar. O faturamento mínimo entra na efetivação.')
+    +(t?('<div style="color:var(--text2)">Capas pendentes: '+partes+(D.litragem?' · <i>cliente por litragem: não travam a fatura</i>':'')+'</div>'):'')
+    +'<div style="color:var(--text2);font-size:12px">'+D.conf.length+' capa(s) conferida(s) somadas'+(ext?' · '+ext:'')+(D.lit?(' · '+D.lit.peds.length+' pedido(s) embarcado(s) · '+D.lit.litros.toLocaleString('pt-BR')+' L'):'')+'</div></div>'
+    +'<button class="btn btn-sm" onclick="fatExtratoAbrir()">📊 Extrato da fatura</button>'
+    +(t?'<button class="btn btn-sm" onclick="fatPendListaAbrir()">Ver capas pendentes</button>':'')+'</div>';
+}
+async function fatRascunhoVivo(f){
+  var box=ge('fat-rasc-painel'); if(!box) return;
+  _fatPend=null; _fatExt=null;
+  if(f.status!=='rascunho'){ box.innerHTML='<div style="margin-bottom:14px"><button class="btn btn-sm" onclick="fatExtratoAbrir()">📊 Extrato da fatura</button></div>'; return; }
+  box.innerHTML='<div style="background:var(--bg2);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px;color:var(--text3)">Atualizando o rascunho com as capas, o extrato e a litragem…</div>';
+  try{
+    var D=await fatExtratoDados(f); _fatExt=D;
+    fatLinhas=fatRascunhoAplicar(fatLinhas,fatLinhasDe(f),D);
+    var lig=D.conf.filter(function(c){ return !c.fatura_id; }).map(function(c){ return c.id; });
+    if(lig.length){ try{ await sbFetch('PATCH','/rest/v1/processo_capas?id=in.('+lig.join(',')+')&fatura_id=is.null',{fatura_id:f.id},tok); }catch(_l){} }
+    _fatPend=D; renderLinhasFatura(); recalcFatura();
+    box.innerHTML=fatRascPainelHtml(D);
+  }catch(e){ box.innerHTML='<div style="background:var(--red-bg);color:var(--red-text);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px">Não foi possível atualizar o rascunho: '+ecomEsc(e.message||e)+'</div>'; }
+}
+function fatRascPodeEfetivar(){
+  var f=faturaEditando; if(!f||f.status!=='rascunho') return true;
+  var bl=fatRascBloqueio(_fatPend);
+  if(bl){ showToast('Não dá para efetivar: '+bl+'.','red'); var b=ge('fat-rasc-painel'); if(b) b.scrollIntoView({behavior:'smooth',block:'center'}); return false; }
+  return true;
+}
+function fatPendListaAbrir(){
+  var D=_fatPend||_fatExt; if(!D) return;
+  var bloco=function(lista,et){ if(!lista.length) return ''; var e=CAPA_ETAPAS[et]; return '<div style="margin:10px 0 4px;font-weight:700;font-size:12.5px;color:'+e.c+'">'+e.l+' · '+lista.length+'</div>'
+    +lista.map(function(c){ return '<div style="display:flex;gap:10px;padding:5px 4px;border-top:1px solid var(--border);font-size:12.5px"><b style="font-family:monospace">'+ecomEsc(c.numero||'')+'</b><span>'+(c.tipo==='expedicao'?'Expedição':'Recebimento')+' · '+new Date(c.data_operacao+'T00:00').toLocaleDateString('pt-BR')+(c.doc?' · '+ecomEsc(c.doc):'')+(c.placa_cavalo?' · '+ecomEsc(c.placa_cavalo):'')+'</span>'+(c.status==='devolvida'?'<span style="color:var(--red-text)">devolvida</span>':'')+'</div>'; }).join(''); };
+  portModal('Capas pendentes do período',bloco(D.pend.operacao,'operacao')+bloco(D.pend.digitar,'digitar')+bloco(D.pend.conferir,'conferir'),'portClose()',{saveLabel:'Fechar',width:'620px'});
+}
+async function fatExtratoAbrir(){
+  var f=faturaEditando; if(!f||!f.id){ showToast('Salve a fatura antes de ver o extrato.','amber'); return; }
+  var D=_fatExt;
+  if(!D){ showToast('Carregando o extrato…','blue'); try{ D=await fatExtratoDados(f); _fatExt=D; }catch(e){ showToast('Erro: '+(e.message||e),'red'); return; } }
+  var lin=fatLinhas||[], preco=function(serv){ var l=lin.find(function(x){ return fcdNorm(x.servico)===fcdNorm(serv); }); return l?parseValorTarifa(l.preco_unitario,false):0; };
+  var fmt=function(n){ return Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }, dbr=function(d){ return new Date(String(d).slice(0,10)+'T00:00').toLocaleDateString('pt-BR').slice(0,5); };
+  var th='style="background:#1e3a8a;color:#fff;padding:6px 8px;font-size:11px;text-align:left;position:sticky;top:0"', td='style="padding:5px 8px;border-top:1px solid var(--border);font-size:12px"', tdr='style="padding:5px 8px;border-top:1px solid var(--border);font-size:12px;text-align:right"';
+  var lanc=[], tot=0;
+  D.conf.forEach(function(c){ D.servs.filter(function(sv){ return sv.capa_id===c.id&&sv.realizado&&Number(sv.quantidade)>0; }).forEach(function(sv){ var v=Math.round(Number(sv.quantidade)*preco(sv.servico)*100)/100; tot+=v;
+    lanc.push('<tr><td '+td+'>'+dbr(c.data_operacao)+'</td><td '+td+'><b style="font-family:monospace">'+ecomEsc(c.numero||'')+'</b></td><td '+td+'>'+(c.tipo==='expedicao'?'Expedição':'Recebimento')+'</td><td '+td+'>'+ecomEsc(sv.servico||'')+'</td><td '+tdr+'>'+Number(sv.quantidade).toLocaleString('pt-BR')+'</td><td '+tdr+'>'+fmt(v)+'</td></tr>'); }); });
+  var h='<div style="font-size:12px;color:var(--text3);margin-bottom:8px">'+ecomEsc(f.cliente_nome||'')+(f.tipo_operacao?' · '+ecomEsc(f.tipo_operacao):'')+' · '+dbr(D.ini)+' a '+dbr(D.fim)+'</div>';
+  h+='<div style="font-weight:700;font-size:13px;margin:6px 0">Lançamentos de serviços (capas conferidas)</div>'
+    +(lanc.length?'<div style="max-height:30vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse"><tr><th '+th+'>Dia</th><th '+th+'>Capa</th><th '+th+'>Processo</th><th '+th+'>Serviço</th><th '+th+' align="right">Qtd</th><th '+th+' align="right">Valor</th></tr>'+lanc.join('')+'<tr><td colspan="5" '+tdr+'><b>Total</b></td><td '+tdr+'><b>'+fmt(tot)+'</b></td></tr></table></div>':'<div style="font-size:12px;color:var(--text3)">Nenhuma capa conferida no período.</div>')
+    +(fatRascPendTotal(D)?'<div style="font-size:12px;color:var(--amber-text);margin-top:5px">+ '+fatRascPendTotal(D)+' capa(s) pendente(s) ainda fora do extrato. <a href="#" onclick="event.preventDefault();fatPendListaAbrir()">Ver</a></div>':'');
+  if(D.lit){
+    var porDia={}; D.lit.peds.forEach(function(p){ var d=String(p.embarcado_em).slice(0,10); var x=porDia[d]||(porDia[d]={n:0,l:0}); x.n++; x.l+=Number(p.tot_litragem)||0; });
+    h+='<div style="font-weight:700;font-size:13px;margin:14px 0 6px">Litragem expedida (pedidos embarcados)</div><div style="max-height:24vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse"><tr><th '+th+'>Dia</th><th '+th+' align="right">Pedidos</th><th '+th+' align="right">Litros</th></tr>'
+      +Object.keys(porDia).sort().map(function(d){ return '<tr><td '+td+'>'+dbr(d)+'</td><td '+tdr+'>'+porDia[d].n+'</td><td '+tdr+'>'+Math.round(porDia[d].l).toLocaleString('pt-BR')+'</td></tr>'; }).join('')
+      +'<tr><td '+td+'><b>Total</b></td><td '+tdr+'><b>'+D.lit.peds.length+'</b></td><td '+tdr+'><b>'+Math.round(D.lit.litros).toLocaleString('pt-BR')+' L · '+(Math.round(D.lit.litros)/1000).toLocaleString('pt-BR')+' m³</b></td></tr></table></div>';
+  }
+  if(D.diario&&D.diario.length&&D.diario.some(function(d){ return d.saldo||d.entradas||d.saidas; })){
+    var pk=D.diario.reduce(function(m,d){ return (!m||d.saldo>m.saldo)?d:m; },null);
+    h+='<div style="font-weight:700;font-size:13px;margin:14px 0 6px">Diário de saldo · '+(D.ext&&!D.ext.provisorio?'extrato fechado':'provisório (calculado com as capas conferidas até agora)')+'</div><div style="max-height:30vh;overflow:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse"><tr><th '+th+'>Dia</th><th '+th+' align="right">Entradas</th><th '+th+' align="right">Saídas</th><th '+th+' align="right">Saldo pallets</th><th '+th+' align="right">Saldo em valor</th></tr>'
+      +D.diario.map(function(d){ var p=pk&&d.dia===pk.dia; return '<tr'+(p?' style="background:var(--blue-bg)"':'')+'><td '+td+'>'+dbr(d.dia)+'</td><td '+tdr+'>'+(d.entradas||'—')+'</td><td '+tdr+'>'+(d.saidas||'—')+'</td><td '+tdr+'>'+(p?'<b>'+d.saldo+' · pico</b>':d.saldo)+'</td><td '+tdr+'>R$ '+fmt(d.valor)+'</td></tr>'; }).join('')+'</table></div>';
+  }
+  portModal('Extrato da fatura '+(f.numero_fatura||''),h,'portClose()',{saveLabel:'Fechar',width:'820px'});
+}
+// atualiza todos os rascunhos (lista do faturamento): linhas, subtotal e total sem o mínimo
+async function fatRascunhosAtualizarTodos(){
+  var lista=(faturamento||[]).filter(function(f){ return f.status==='rascunho'&&f.cliente_id&&f.periodo_inicio&&f.periodo_fim; });
+  if(!lista.length){ showToast('Nenhum rascunho aberto.','amber'); return; }
+  showToast('Atualizando '+lista.length+' rascunho(s)…','blue');
+  var ok=0, err=0;
+  for(var i=0;i<lista.length;i++){
+    var f=lista[i];
+    try{
+      var D=await fatExtratoDados(f), L=fatRascunhoAplicar(fatLinhasDe(f).filter(function(l){ return !l.is_complemento; }),fatLinhasDe(f),D);
+      L.forEach(function(l){ l.subtotal=Math.round(fatSubtotalPuro(l)*100)/100; });
+      var nf=L.filter(fatFaturavelNF).reduce(function(a,l){ return a+Number(l.subtotal||0); },0), nd=L.filter(function(l){ return l.nota_debito&&!l.so_minimo; }).reduce(function(a,l){ return a+Number(l.subtotal||0); },0);
+      var tab=(tabelasTarifarias||[]).find(function(t){return t.id===f.tabela_id;}), imp=fatImpostosCalc(Math.max(0,nf-fatNdMinimo(L)),tab,!!f.iss_incluso);
+      var body={linhas:JSON.stringify(L),subtotal:Math.max(0,nf-fatNdMinimo(L)),total:imp.bruto+nd,iss_valor:imp.iss,pis_valor:imp.pis,cofins_valor:imp.cofins,impostos_total:imp.totalImpostos,valor_bruto:imp.bruto};
+      await dbUpdate('faturamento',f.id,body); Object.assign(f,body); f._pend=fatRascPendTotal(D); f._bloq=fatRascBloqueio(D);
+      var lig=D.conf.filter(function(c){ return !c.fatura_id; }).map(function(c){ return c.id; });
+      if(lig.length){ try{ await sbFetch('PATCH','/rest/v1/processo_capas?id=in.('+lig.join(',')+')&fatura_id=is.null',{fatura_id:f.id},tok); }catch(_l){} }
+      ok++;
+    }catch(e){ console.warn('rascunho',f.numero_fatura,e); err++; }
+  }
+  showToast(ok+' rascunho(s) atualizado(s)'+(err?' · '+err+' com erro':''),err?'amber':'green');
+  if(curPage==='faturamento') render();
+}
 // v1.0.1437: números do extrato de armazenagem FECHADO (mês ou quinzena) da operação — null = período não fechado
 function armzNumerosFechados(cli,op,comp,q){
   var reg=armzMeses[armzK(cli,op||'',comp)], F=armzFechObj(reg), sn=null;
@@ -37149,7 +37367,7 @@ async function loadCapasData(cid){
   capasProcesso=await dbSelect('processo_capas',`company_id=eq.${cid}&order=created_at.desc`);
   wmsRegras=await dbSelect('wms_regras',`company_id=eq.${cid}&order=prioridade.asc,nome.asc`).catch(()=>[]);
   wmsRegraEnderecos=await dbSelect('wms_regra_enderecos',`company_id=eq.${cid}`).catch(()=>[]);
-  wmsEnderecos=await (typeof invFetchAll==='function'?invFetchAll('wms_enderecos',`company_id=eq.${cid}&select=id,codigo,galpao,rua,posicao,nivel,tipo_estrutura,is_virtual,disponibilidade,ativo,peso_max_kg,altura_max_cm,is_picking,produto_id,ordem_rota&order=galpao.asc,codigo.asc`):dbSelect('wms_enderecos',`company_id=eq.${cid}&select=id,codigo,galpao,rua,posicao,nivel,tipo_estrutura,is_virtual,disponibilidade,ativo,peso_max_kg,altura_max_cm,is_picking,produto_id,ordem_rota&order=galpao.asc,codigo.asc`)).catch(()=>wmsEnderecos);
+  wmsEnderecos=await (typeof invFetchAll==='function'?invFetchAll('wms_enderecos',`company_id=eq.${cid}&select=id,codigo,galpao,rua,posicao,nivel,tipo_estrutura,is_virtual,disponibilidade,ativo,peso_max_kg,altura_max_cm,is_picking,produto_id,ordem_rota,uso&order=galpao.asc,codigo.asc`):dbSelect('wms_enderecos',`company_id=eq.${cid}&select=id,codigo,galpao,rua,posicao,nivel,tipo_estrutura,is_virtual,disponibilidade,ativo,peso_max_kg,altura_max_cm,is_picking,produto_id,ordem_rota,uso&order=galpao.asc,codigo.asc`)).catch(()=>wmsEnderecos);
 }
 
 let capaFiltroTipo='todos';
@@ -45379,7 +45597,7 @@ function wmsEtqPalletContaHtml(it,pl,o){
       +'<div class="ql qt"><span class="lb">TOTAL</span><span class="qtot">'+fmt(tot)+' <span class="un">'+un+'</span></span></div>';
   } else q='<div class="qtd">'+fmt(tot)+' <span class="un">'+esc(it.un_fiscal||it.un_controle||'UN')+'</span></div>';
   return '<div class="etq mc"><div class="in">'
-    +'<div class="tit">ETIQUETA PALLET</div>'
+    +(o.amostra?'<div class="tit" style="background:#fff;color:#000;border:1.2mm solid #000;letter-spacing:6px">★ AMOSTRA ★</div>':'<div class="tit">ETIQUETA PALLET</div>')
     +'<div class="bx dep"><div class="lb">DEPOSITANTE</div><div class="v1">'+esc(o.depNome||'—')+'</div></div>'
     +'<div class="row2"><div class="bx"><div class="lb">DOC. ENTRADA</div><div class="v2">'+esc(o.doc||'—')+'</div></div><div class="bx"><div class="lb">ROMANEIO</div><div class="v2">'+esc(o.rom||'—')+'</div></div></div>'
     +'<div class="item">'
@@ -45406,13 +45624,14 @@ async function wmsEtiquetaPalletHtml(pl){
   var dbr=function(d){ if(!d)return '—'; var s=String(d).slice(0,10).split('-'); return s.length===3?(s[2]+'/'+s[1]+'/'+s[0]):String(d); };
   var agora=new Date().toLocaleString('pt-BR');
   var quem=profile?.full_name||cu?.email||'—';
+  var _amostra=!!pl.endereco_id&&wmsEndUsoDe(pl.endereco_id)==='amostra';   // v1.0.1451: RG guardado em endereço de amostra
   if(wmsEtqPalletModelo(pl.depositante_id)==='conta_caixas'){   // v1.0.1414: modelo do depositante
-    var _o={esc:esc,dbr:dbr,rg:rg,qr:qr,agora:agora,quem:quem,depNome:dep&&dep.nome,doc:doc&&doc.numero_entrada,rom:rom&&rom.numero};
+    var _o={esc:esc,dbr:dbr,rg:rg,qr:qr,agora:agora,quem:quem,depNome:dep&&dep.nome,doc:doc&&doc.numero_entrada,rom:rom&&rom.numero,amostra:_amostra};
     return itens.map(function(it){ return wmsEtqPalletContaHtml(it,pl,_o); }).join('');
   }
   var etiquetas=itens.map(function(it){
     return '<div class="etq"><div class="in">'
-      +'<div class="tit">ETIQUETA PALLET</div>'
+      +(_amostra?'<div class="tit" style="background:#fff;color:#000;border:1.2mm solid #000;letter-spacing:6px">★ AMOSTRA ★</div>':'<div class="tit">ETIQUETA PALLET</div>')
       +'<div class="bx dep"><div class="lb">DEPOSITANTE</div><div class="v1">'+esc((dep&&dep.nome)||'—')+'</div></div>'
       +'<div class="row2">'
         +'<div class="bx"><div class="lb">DOC. ENTRADA</div><div class="v2">'+esc((doc&&doc.numero_entrada)||'—')+'</div></div>'
@@ -45594,7 +45813,7 @@ function wmsZplPalletItem(pl,it){
     '^FO16,16^GB768,768,3^FS',
     // título
     '^FO30,30^GB740,52,52^FS',
-    '^FO30,43^FB740,1,0,C^FR^A0N,36,36^FDETIQUETA PALLET^FS',
+    '^FO30,43^FB740,1,0,C^FR^A0N,36,36^FD'+((pl.endereco_id&&wmsEndUsoDe(pl.endereco_id)==='amostra')?'* AMOSTRA *':'ETIQUETA PALLET')+'^FS',
     // depositante
     '^FO30,96^GB740,60,2^FS',
     '^FO42,103^A0N,20,20^FDDEPOSITANTE^FS',
@@ -47158,11 +47377,27 @@ async function wmsPedEmpenhoCarregar(pedidoId){
       +'<b>'+_ok+' item(ns) empenhado(s) ok</b>'
       +(_fora.length?'<div style="color:#9a3412">⚠ <b>Fora do múltiplo do pacote</b> (a CASCO precisa ajustar o pedido): '+_fora.map(esc).join(' · ')+'</div>':'')
       +(_semSaldo.length?'<div style="color:var(--red-text)">⛔ <b>Sem saldo livre</b>: '+_semSaldo.map(esc).join(' · ')+'</div>':'')+'</div>':'';
-    box.innerHTML=_resumo+'<div style="display:flex;align-items:center;gap:8px;margin:14px 0 6px"><div style="font-weight:700;font-size:13px">Empenho de estoque</div>'
+    var _pa=(await dbSelect('wms_pedidos','id=eq.'+pedidoId+'&select=parametros')||[])[0]||{}, _am=!!(_pa.parametros&&(_pa.parametros.amostra===true||_pa.parametros.amostra==='true'));
+    var _amTrava=res.some(function(r){return r.status==='consumida';});
+    var _amBtn='<button class="btn btn-sm" '+(_amTrava?'disabled title="A separação já começou: não dá para trocar"':'onclick="wmsPedAmostraTrocar(\''+pedidoId+'\','+(!_am)+')" title="Pedido de amostra só reserva saldo de endereços do tipo Amostra; pedido comum só de endereços Normais"')+' style="'+(_am?'background:var(--blue-bg);color:var(--blue-text);font-weight:700':'')+'">🧪 Amostra: '+(_am?'SIM':'NÃO')+'</button>';
+    box.innerHTML=_resumo+'<div style="display:flex;align-items:center;gap:8px;margin:14px 0 6px"><div style="font-weight:700;font-size:13px">Empenho de estoque</div>'+_amBtn
       +'<span style="margin-left:auto;display:flex;gap:6px"><button class="btn btn-sm" onclick="wmsPedEmpenhar(\''+pedidoId+'\')">'+(res.length?'Empenhar de novo':'Empenhar')+'</button>'+(res.some(function(r){return r.status==='reservada';})?'<button class="btn btn-sm" onclick="wmsPedLiberarEmpenho(\''+pedidoId+'\')">Liberar empenho</button>':'')+'</span></div>'
       +'<div style="border:1px solid var(--border);border-radius:8px;overflow:auto;max-height:260px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:var(--bg2)"><th style="padding:6px 10px;text-align:left;font-size:10px">SKU</th><th style="padding:6px 10px;text-align:right;font-size:10px">PEDIDO</th><th style="padding:6px 10px;text-align:left;font-size:10px">RGs EMPENHADOS (RG antigo · qtd)</th><th style="padding:6px 10px;text-align:right;font-size:10px">EMPENHADO</th><th style="padding:6px 10px;font-size:10px"></th></tr></thead><tbody>'+rows+'</tbody></table></div>'
       +'<div style="font-size:11px;color:var(--text3);margin-top:5px">Regra: caixas inteiras que cabem no pedido (fabricação mais antiga), depois a caixa que completa (retirada parcial). Passe o mouse no RG para ver o endereço.</div>';
   }catch(e){ box.innerHTML='<div style="font-size:12px;color:var(--red-text);padding:8px 0">Erro ao carregar o empenho: '+ecomEsc(e.message||e)+'</div>'; }
+}
+// v1.0.1451: marca/desmarca pedido de amostra — solta a reserva e empenha de novo pela regra do tipo de endereço
+async function wmsPedAmostraTrocar(pedidoId,valor){
+  try{
+    var cur=(await dbSelect('wms_pedidos','id=eq.'+pedidoId+'&select=parametros')||[])[0]||{}, par=Object.assign({},cur.parametros||{}); par.amostra=!!valor;
+    await wmsLiberarEmpenhoAuto(pedidoId);
+    await dbUpdate('wms_pedidos',pedidoId,{parametros:par});
+    var p=(wmsPedidos||[]).find(function(x){return x.id===pedidoId;}); if(p) p.parametros=par;
+    var r=await wmsRpc('wms_empenhar_pedido',{p_pedido_id:pedidoId}), f=Number(r&&r.faltou_total||0);
+    showToast((valor?'Pedido de amostra':'Pedido comum')+(f>0?(' · '+f.toLocaleString('pt-BR')+' peça(s) sem saldo'+(valor?' nos endereços de amostra':'')):' · empenho completo'),f>0?'amber':'green');
+  }catch(e){ showToast('Erro: '+(e.message||e),'red'); }
+  wmsPedEmpenhoCarregar(pedidoId);
+  try{ await wmsPedEmpCarregar(company.id); if(curPage==='wms-pedidos'&&typeof wmsSelRerender==='function') wmsSelRerender(); }catch(_e){}
 }
 async function wmsPedEmpenhar(pedidoId){
   try{ var r=await wmsRpc('wms_empenhar_pedido',{p_pedido_id:pedidoId}); var f=Number(r&&r.faltou_total||0);
@@ -51799,6 +52034,11 @@ function wmsCliTabSaida(c){
         <div style="font-size:10px;color:var(--text3)">Quando o romaneio é encerrado (com o prisma), o caminhão sai do pátio sozinho, com o horário do último bipe de embarque. Não precisa dar saída na portaria. O horário aparece para o cliente no portal.</div></div>
       </label>
       <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:9px">
+        <input type="checkbox" id="wms-fat-litragem" ${wmsCliParam(c.id,'fatura_litragem')===true?'checked':''} style="margin-top:2px">
+        <div><div style="font-weight:600;font-size:12px">Fatura por litragem (capas não travam a fatura)</div>
+        <div style="font-size:10px;color:var(--text3)">O rascunho soma os litros dos pedidos embarcados no período na linha de litros/m³ da tabela. As capas conferidas continuam entrando; as pendentes não impedem efetivar.</div></div>
+      </label>
+      <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:9px">
         <input type="checkbox" id="wms-ecom-rom-auto" ${wmsCliParam(c.id,'ecom_romaneio_auto')===true?'checked':''} style="margin-top:2px">
         <div><div style="font-weight:600;font-size:12px">Romaneio automático por transportadora (e-commerce)</div>
         <div style="font-size:10px;color:var(--text3)">No checkout do e-commerce, o pedido conferido entra sozinho no romaneio aberto do dia da transportadora dele (um por transportadora). O "Gerar romaneio" manual continua disponível.</div></div>
@@ -51967,6 +52207,9 @@ async function wmsSalvarParamCliente(clienteId){
     const se=ge('wms-saida-embarque');
     if(se){ const cA=clientes.find(x=>x.id===clienteId)||{}; let pa=cA.parametros; if(typeof pa==='string'){ try{ pa=JSON.parse(pa); }catch(_e){ pa={}; } }
       dados.parametros=Object.assign({},pa||{},dados.parametros||{},{saida_no_embarque:se.checked}); }
+    const fl=ge('wms-fat-litragem');   // v1.0.1456
+    if(fl){ const cF=clientes.find(x=>x.id===clienteId)||{}; let pf=cF.parametros; if(typeof pf==='string'){ try{ pf=JSON.parse(pf); }catch(_e){ pf={}; } }
+      dados.parametros=Object.assign({},pf||{},dados.parametros||{},{fatura_litragem:fl.checked}); }
     const er=ge('wms-ecom-rom-auto');   // v1.0.1448
     if(er){ const cB=clientes.find(x=>x.id===clienteId)||{}; let pb=cB.parametros; if(typeof pb==='string'){ try{ pb=JSON.parse(pb); }catch(_e){ pb={}; } }
       dados.parametros=Object.assign({},pb||{},dados.parametros||{},{ecom_romaneio_auto:er.checked}); }
@@ -56082,7 +56325,7 @@ async function malhaLoad(){
   _malha.loading=true;_malha.key=key;
   var filter='company_id=eq.'+cid+'&unit_id=eq.'+unit
     +(_malha.fGalpao?('&galpao=eq.'+encodeURIComponent(_malha.fGalpao)):'')
-    +'&select=id,codigo,galpao,rua,posicao,nivel,disponibilidade,motivo_bloqueio,peso_max_kg,altura_max_cm'
+    +'&select=id,codigo,galpao,rua,posicao,nivel,disponibilidade,motivo_bloqueio,peso_max_kg,altura_max_cm,uso'
     +'&order=rua.asc,posicao.asc,nivel.asc';
   try{
     var rows=await invFetchAll('wms_enderecos',filter);
@@ -56162,6 +56405,30 @@ async function malhaPrioridadeExec(){
     (wmsEnderecos||[]).forEach(function(e){if(setIds[e.id])e.prioridade=prio;});
     _malha.sel={};portClose();if(curPage==='wms-armazem')render();
     showToast(ids.length+' endereço(s) com prioridade '+prio+'.','green');
+  }catch(e){portErr('Erro: '+(e.message||e));}
+}
+// v1.0.1451 · TIPO DE USO DO ENDEREÇO — normal entra no empenho de pedido comum; amostra só atende pedido de amostra; avaria/devolução/quarentena nunca são empenhados.
+var WMS_END_USOS={normal:{t:'Normal',bg:'var(--bg2)',c:'var(--text2)'},amostra:{t:'Amostra',bg:'var(--blue-bg)',c:'var(--blue-text)'},avaria:{t:'Avaria',bg:'var(--red-bg)',c:'var(--red-text)'},devolucao:{t:'Devolução',bg:'var(--amber-bg)',c:'var(--amber-text)'},quarentena:{t:'Quarentena',bg:'#ede9fe',c:'#5b21b6'}};
+function wmsEndUsoChip(u){ var d=WMS_END_USOS[u||'normal']||WMS_END_USOS.normal; return '<span style="background:'+d.bg+';color:'+d.c+';padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap">'+d.t+'</span>'; }
+function wmsEndUsoDe(endId){ var e=(wmsEnderecos||[]).find(function(x){return x.id===endId;}); return (e&&e.uso)||'normal'; }
+function malhaUsoModal(){
+  var n=malhaSelIds().length; if(!n){showToast('Selecione ao menos um endereço.','red');return;}
+  var op=Object.keys(WMS_END_USOS).map(function(k){return '<label style="display:flex;align-items:center;gap:8px;padding:6px 0;cursor:pointer"><input type="radio" name="malha-uso" value="'+k+'"'+(k==='normal'?' checked':'')+'> '+wmsEndUsoChip(k)+'</label>';}).join('');
+  portModal('Tipo de uso · '+n+' endereço(s)',
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:8px;line-height:1.5"><b>Normal</b>: empenho de pedido comum · <b>Amostra</b>: só pedidos de amostra saem daqui · <b>Avaria, Devolução, Quarentena</b>: o saldo fica guardado e nunca é empenhado.</div>'+op,
+    'malhaUsoExec()',{saveLabel:'Aplicar',width:'440px'});
+}
+async function malhaUsoExec(){
+  var r=document.querySelector('input[name="malha-uso"]:checked'); var uso=r&&r.value; if(!uso||!WMS_END_USOS[uso]){portErr('Escolha o tipo.');return;}
+  var ids=malhaSelIds(); if(!ids.length){portErr('Nada selecionado.');return;}
+  portSaving();
+  try{
+    await malhaPatchIn('wms_enderecos','id',ids,'',{uso:uso});
+    var setIds={};ids.forEach(function(i){setIds[i]=1;});
+    _malha.dados.forEach(function(e){if(setIds[e.id])e.uso=uso;});
+    (wmsEnderecos||[]).forEach(function(e){if(setIds[e.id])e.uso=uso;});
+    _malha.sel={};portClose();if(curPage==='wms-armazem')render();
+    showToast(ids.length+' endereço(s) agora '+WMS_END_USOS[uso].t+'.','green');
   }catch(e){portErr('Erro: '+(e.message||e));}
 }
 async function malhaDesbloquear(){
@@ -56541,6 +56808,7 @@ function rWmsMalha(){
       +'<button class="btn btn-sm" onclick="malhaDesbloquear()">🔓 Desbloquear</button>'
       +'<button class="btn btn-sm" onclick="malhaEditCapModal()">✏️ Editar capacidade</button>'
       +'<button class="btn btn-sm" onclick="malhaPrioridadeModal()">🎯 Prioridade</button>'
+      +'<button class="btn btn-sm" onclick="malhaUsoModal()">🏷 Tipo de uso</button>'
       +'<button class="btn btn-sm" onclick="etiqAbrir()">🏷️ Imprimir etiquetas</button>'
       +'<button class="btn btn-sm" style="margin-left:auto" onclick="malhaLimparSel()">Limpar seleção</button>'
       +'</div>';
@@ -56564,7 +56832,7 @@ function rWmsMalha(){
       +'<td style="padding:8px 10px"><input type="checkbox" '+ck+' onclick="malhaToggleSel(\''+e.id+'\')"></td>'
       +'<td style="padding:8px 10px;font-family:monospace;font-weight:700;font-size:13px">'+esc(e.codigo)+mot+'</td>'
       +'<td style="padding:8px 10px;font-size:13px;color:var(--text2)">'+esc(coord)+'</td>'
-      +'<td style="padding:8px 10px">'+badge+'</td>'
+      +'<td style="padding:8px 10px;white-space:nowrap">'+badge+((e.uso&&e.uso!=='normal')?' '+wmsEndUsoChip(e.uso):'')+'</td>'
       +'<td style="padding:8px 10px;font-size:12px;color:var(--text3)">'+esc(cap||'—')+'</td>'
       +'</tr>';
   }).join('');
