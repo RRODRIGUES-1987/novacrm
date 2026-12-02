@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1465 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1466 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1465';
+const APP_VERSION='v1.0.1466';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -55594,6 +55594,89 @@ var _estoque={carregado:false,loading:false,view:'endereco',fGalpao:'',fBusca:''
 function estoqueToggleSel(id,ev){ if(ev&&ev.stopPropagation)ev.stopPropagation(); if(_estoque.sel[id])delete _estoque.sel[id];else _estoque.sel[id]=1; if(curPage==='wms-estoque')render(); }
 function estoqueMoverSel(){ var ids=Object.keys(_estoque.sel); if(!ids.length){showToast('Marque ao menos um pallet.','amber');return;} movAbrir(ids); }
 function estoqueMoverBipe(){ movAbrir([]); }
+// v1.0.1466 (CH-0099) · SEPARAR PARA QUARENTENA — bloqueio de qualidade de parte de um RG (ex.: unidades sem lote na embalagem).
+//   Cria um RG novo com N unidades num endereço de uso Quarentena/Avaria (o empenho nunca pega esse endereço) e baixa as N do RG
+//   de origem. O total do estoque não muda. Só sai o que não está empenhado. Para liberar, mova o RG novo para um endereço normal.
+var _estQ=null;
+async function estoqueQuarentenaAbrir(){
+  if(!wmsPodeMover()){ showToast('Sem permissão para movimentar pallets.','red'); return; }
+  var ids=Object.keys(_estoque.sel); if(ids.length!==1){ showToast('Marque um RG só.','amber'); return; }
+  var p=(wmsPallets||[]).find(function(x){return x.id===ids[0];}); if(!p){ showToast('RG não encontrado.','red'); return; }
+  var linhas=estoqueConteudoDe(p.id).filter(function(i){ return i.status==='ativo'&&(Number(i.qtd_fiscal)||0)>0; });
+  if(!linhas.length){ showToast('Este RG não tem saldo.','amber'); return; }
+  try{
+    var res=await dbSelect('wms_reservas','conteudo_id=in.('+linhas.map(function(l){return l.id;}).join(',')+')&status=eq.reservada&select=conteudo_id,qtd')||[];
+    var emp={}; res.forEach(function(r){ emp[r.conteudo_id]=(emp[r.conteudo_id]||0)+(Number(r.qtd)||0); });
+    var ends=await dbSelect('wms_enderecos','company_id=eq.'+company.id+'&ativo=eq.true&uso=in.(quarentena,avaria)&select=id,codigo,galpao,uso,unit_id&order=codigo.asc')||[];
+  }catch(e){ showToast('Erro ao carregar: '+(e.message||e),'red'); return; }
+  if(!ends.length){ portModal('Separar para quarentena','<div style="font-size:13px;line-height:1.5">Não há nenhum endereço marcado como <b>Quarentena</b> ou <b>Avaria</b>.<br><br>Antes, em <b>WMS › Armazém</b>, marque um endereço vazio e use <b>Tipo de uso</b> → Quarentena (ou Avaria). Depois volte aqui.</div>','portClose()',{saveLabel:'Entendi'}); return; }
+  _estQ={p:p,linhas:linhas.map(function(l){ var f=Number(l.fator_conversao)||1, livreF=Math.max(0,(Number(l.qtd_fiscal)||0)-(emp[l.id]||0)); return {l:l,f:f,emp:emp[l.id]||0,livreF:livreF,livreC:Math.floor((livreF/f)*1000)/1000}; }),ends:ends};
+  var e=function(v){ return ecomEsc(v==null?'':String(v)); };
+  var optL=_estQ.linhas.map(function(x,i){ return '<option value="'+i+'">'+e(x.l.sku)+' · '+e(x.l.descricao||'')+(x.l.lote?' · lote '+e(x.l.lote):'')+' · livre '+x.livreC+' '+e(x.l.un_controle||'')+(x.emp?' (empenhado '+(x.emp/x.f)+')':'')+'</option>'; }).join('');
+  var optE=ends.map(function(d){ return '<option value="'+d.id+'">'+e(d.codigo)+' · '+(d.uso==='avaria'?'Avaria':'Quarentena')+(d.galpao?' · '+e(d.galpao):'')+'</option>'; }).join('');
+  var corpo='<div style="font-size:12.5px;color:var(--text2);margin-bottom:12px">RG <b>'+wmsRgFmt(p.rg)+'</b> · '+e(p.endereco_codigo||'')+' · '+e(estoqueDepNome(p.depositante_id))+'</div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'
+    +'<div style="grid-column:1/-1"><label class="fl">Produto</label><select class="fi" id="estq-q-lin" onchange="estoqueQuarentenaMax()">'+optL+'</select></div>'
+    +'<div><label class="fl">Quantidade a separar</label><input class="fi" id="estq-q-qtd" type="number" min="0" step="any"><div class="lsub" id="estq-q-max" style="color:var(--text3);margin-top:3px"></div></div>'
+    +'<div><label class="fl">Endereço de destino</label><select class="fi" id="estq-q-end">'+optE+'</select></div>'
+    +'<div><label class="fl">Motivo</label><select class="fi" id="estq-q-mot"><option>Sem lote na embalagem</option><option>Avaria</option><option>Problema de qualidade</option><option>Outro</option></select></div>'
+    +'<div><label class="fl">Observação</label><input class="fi" id="estq-q-obs" placeholder="opcional"></div>'
+    +'</div><div class="lsub" style="color:var(--text3);margin-top:10px;line-height:1.45">Sai um RG novo com essas unidades no endereço escolhido, e a etiqueta é impressa. Elas continuam no estoque, mas não entram em separação. Separe fisicamente as unidades e cole a etiqueta nova. Para liberar depois, mova o RG novo para um endereço normal.</div>';
+  portModal('Separar para quarentena',corpo,'estoqueQuarentenaSalvar()',{saveLabel:'Separar e imprimir etiqueta'});
+  setTimeout(estoqueQuarentenaMax,30);
+}
+function estoqueQuarentenaMax(){
+  if(!_estQ) return; var x=_estQ.linhas[Number((ge('estq-q-lin')||{}).value)||0]; if(!x) return;
+  var m=ge('estq-q-max'); if(m) m.textContent='Livre para separar: '+x.livreC+' '+(x.l.un_controle||'')+(x.emp?' · empenhado em pedido: '+(x.emp/x.f)+' (não sai)':'');
+  var q=ge('estq-q-qtd'); if(q) q.max=x.livreC;
+}
+async function estoqueQuarentenaSalvar(){
+  if(!_estQ) return;
+  var x=_estQ.linhas[Number((ge('estq-q-lin')||{}).value)||0], p=_estQ.p;
+  var q=Number(String((ge('estq-q-qtd')||{}).value||'').replace(',','.'));
+  var dest=_estQ.ends.find(function(d){ return d.id===(ge('estq-q-end')||{}).value; });
+  var mot=(ge('estq-q-mot')||{}).value||'', obs=String((ge('estq-q-obs')||{}).value||'').trim(), motTxt=mot+(obs?' · '+obs:'');
+  if(!x||!dest){ portErr('Escolha o produto e o endereço.'); return; }
+  if(!(q>0)){ portErr('Informe a quantidade.'); return; }
+  portSaving();
+  var cid=company.id, agora=new Date().toISOString(), quem=profile?.full_name||cu?.email||null, novo=null, nl=null;
+  try{
+    // relê o saldo e o empenho na hora: outro usuário pode ter mexido
+    var cur=(await dbSelect('wms_pallet_conteudo','id=eq.'+x.l.id+'&select=id,qtd_controle,qtd_fiscal,status')||[])[0];
+    var rs=await dbSelect('wms_reservas','conteudo_id=eq.'+x.l.id+'&status=eq.reservada&select=qtd')||[];
+    var empF=rs.reduce(function(a,r){ return a+(Number(r.qtd)||0); },0);
+    if(!cur||cur.status!=='ativo') throw new Error('o saldo deste RG mudou; consulte o estoque de novo');
+    var qF=q*x.f, livreF=(Number(cur.qtd_fiscal)||0)-empF;
+    if(qF>livreF+0.0000001) throw new Error('só há '+Math.max(0,livreF/x.f)+' livre(s) neste RG (o resto está empenhado em pedido)');
+    var pal=await dbInsert('wms_pallets',{company_id:cid,unit_id:p.unit_id||dest.unit_id||null,status:'enderecado',galpao:dest.galpao||p.galpao||null,
+      endereco_id:dest.id,endereco_codigo:dest.codigo,depositante_id:p.depositante_id,entrada_id:p.entrada_id||null,romaneio_id:p.romaneio_id||null,
+      conferente_id:cu?.id||null,conferente_nome:quem,nascido_em:agora,owner_id:cu?.id||null,
+      observacao:'Separado do RG '+wmsRgFmt(p.rg)+' para '+(dest.uso==='avaria'?'avaria':'quarentena')+' · '+motTxt});
+    novo=Array.isArray(pal)?pal[0]:pal; if(!novo||!novo.id) throw new Error('RG novo não gerado');
+    var c=await dbInsert('wms_pallet_conteudo',{company_id:cid,pallet_id:novo.id,produto_id:x.l.produto_id,sku:x.l.sku,descricao:x.l.descricao,
+      qtd_controle:q,un_controle:x.l.un_controle,qtd_fiscal:qF,un_fiscal:x.l.un_fiscal,fator_conversao:x.f,lote:x.l.lote,validade:x.l.validade,
+      data_fabricacao:x.l.data_fabricacao,controles:x.l.controles,entrada_id:x.l.entrada_id,fiscal_item_id:x.l.fiscal_item_id||null,status:'ativo',owner_id:cu?.id||null});
+    nl=Array.isArray(c)?c[0]:c; if(!nl||!nl.id) throw new Error('conteúdo do RG novo não gravado');
+    var restC=(Number(cur.qtd_controle)||0)-q, restF=(Number(cur.qtd_fiscal)||0)-qF, zerou=restF<=0.0000001;
+    await dbUpdate('wms_pallet_conteudo',x.l.id,zerou?{qtd_controle:0,qtd_fiscal:0,status:'zerado'}:{qtd_controle:restC,qtd_fiscal:restF});
+    if(zerou){ var outras=estoqueConteudoDe(p.id).filter(function(i){ return i.id!==x.l.id&&i.status==='ativo'&&(Number(i.qtd_fiscal)||0)>0; });
+      if(!outras.length) await dbUpdate('wms_pallets',p.id,{status:'morto',morto_em:agora,motivo_morte:'separado para quarentena',pallet_destino_id:novo.id}); }
+    await wmsPalletEvento(p.id,'ajuste',{endereco_de:p.endereco_codigo||null,endereco_para:dest.codigo,sku:x.l.sku,qtd_controle:q,qtd_fiscal:qF,
+      observacao:'Saíram '+q+' '+(x.l.un_controle||'')+' para '+(dest.uso==='avaria'?'avaria':'quarentena')+' → RG '+wmsRgFmt(novo.rg)+' · '+motTxt,dados:{quarentena:true,rg_novo:novo.rg,motivo:motTxt}});
+    await wmsPalletEvento(novo.id,'nascimento',{endereco_para:dest.codigo,sku:x.l.sku,qtd_controle:q,qtd_fiscal:qF,
+      observacao:'Nascido da separação de '+q+' '+(x.l.un_controle||'')+' do RG '+wmsRgFmt(p.rg)+' para '+(dest.uso==='avaria'?'avaria':'quarentena')+' · '+motTxt,dados:{quarentena:true,rg_origem:p.rg,motivo:motTxt}});
+  }catch(e){
+    // desfaz o RG novo se a baixa da origem não entrou (o estoque não pode ficar contado duas vezes)
+    try{ if(nl&&nl.id) await dbUpdate('wms_pallet_conteudo',nl.id,{qtd_controle:0,qtd_fiscal:0,status:'zerado'}); if(novo&&novo.id) await dbUpdate('wms_pallets',novo.id,{status:'morto',morto_em:new Date().toISOString(),motivo_morte:'separação para quarentena desfeita'}); }catch(_r){}
+    portErr('Não separei: '+(e.message||e)); return;
+  }
+  try{ wmsPallets=await dbSelectAll('wms_pallets','company_id=eq.'+cid+'&order=rg.desc'); }catch(_e){}
+  try{ wmsPalletConteudo=await dbSelectAll('wms_pallet_conteudo','company_id=eq.'+cid+'&status=eq.ativo'); }catch(_e){}
+  _estoque.sel={}; _estQ=null; portClose();
+  showToast(q+' '+(x.l.un_controle||'')+' separadas no RG '+wmsRgFmt(novo.rg)+' ('+dest.codigo+'). Imprimindo a etiqueta…','green');
+  render();
+  try{ await wmsEtiquetaPalletImprimir([novo.id]); }catch(_p){ showToast('Separado, mas a etiqueta não imprimiu: reimprima pelo RG '+wmsRgFmt(novo.rg)+'.','amber'); }
+}
 function estoqueSetView(v){_estoque.view=v;if(curPage==='wms-estoque')render();}
 function estoqueToggleVazios(){_estoque.vazios=!_estoque.vazios;if(curPage==='wms-estoque')render();}
 function estoqueSetGalpao(v){_estoque.fGalpao=v;}
@@ -55614,7 +55697,7 @@ async function estoqueConsultar(){
   try{
     var filter='company_id=eq.'+cid+'&ativo=eq.true'
       +(_estoque.fGalpao?('&galpao=eq.'+encodeURIComponent(_estoque.fGalpao)):'')
-      +'&select=id,codigo,galpao,tipo_estrutura,is_virtual'
+      +'&select=id,codigo,galpao,tipo_estrutura,is_virtual,uso'
       +'&order=galpao.asc,codigo.asc';
     _estoque.enderecos=(await (typeof invFetchAll==='function'
         ? invFetchAll('wms_enderecos',filter)
@@ -55696,6 +55779,7 @@ function rWmsEstoque(){
   var nSel=Object.keys(_estoque.sel).length;
   var barra='<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">'
     +(nSel?'<span style="font-size:12px;color:var(--text2)">'+nSel+' selecionado(s)</span><button class="btn btn-p btn-sm" onclick="estoqueMoverSel()">Mover selecionados</button><button class="btn btn-sm" onclick="_estoque.sel={};render()">Limpar seleção</button>':'')
+    +(nSel===1&&wmsPodeMover()?'<button class="btn btn-sm" onclick="estoqueQuarentenaAbrir()" title="Tira parte das unidades deste RG para um RG novo num endereço de Quarentena ou Avaria: continuam no estoque, mas não entram em separação">🚫 Separar para quarentena</button>':'')
     +'<button class="btn btn-sm" onclick="estoqueMoverBipe()" '+(nSel?'':'style="margin-left:0"')+'>Mover por bipe (1 a 1)</button>'
     +'</div>';
   var kpis='<div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">'
@@ -55771,7 +55855,7 @@ function rWmsEstoque(){
       var tag=e.tipo_estrutura?'<span style="font-size:10px;background:var(--bg2);color:var(--text3);padding:2px 8px;border-radius:99px">'+esc(e.tipo_estrutura)+'</span>':'';
       var head='<div onclick="estoqueToggleEnd(\''+e.id+'\')" style="display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer;'+(aberto?'background:var(--bg2);':'')+'">'
         +'<span style="color:var(--text3);transform:rotate('+(aberto?'0':'-90')+'deg);transition:transform .15s">▾</span>'
-        +'<span style="font-weight:700;font-size:14px;font-family:monospace">'+esc(e.codigo||'—')+'</span>'+tag+virt
+        +'<span style="font-weight:700;font-size:14px;font-family:monospace">'+esc(e.codigo||'—')+'</span>'+tag+virt+(e.uso&&e.uso!=='normal'&&typeof wmsEndUsoChip==='function'?' '+wmsEndUsoChip(e.uso)+'<span style="font-size:11px;color:var(--text3)"> não entra em separação</span>':'')
         +'<span style="margin-left:auto;font-size:12px;color:var(--text3)">'+pals.length+' pallet(s) · '+itens+' item(ns)</span>'
         +'<span style="font-size:13px;font-weight:700;min-width:70px;text-align:right">'+fisc.toLocaleString('pt-BR')+'</span></div>';
       var det='';
