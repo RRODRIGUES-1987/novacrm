@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1463 | Gerado: 2026-12-01 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1464 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1463';
+const APP_VERSION='v1.0.1464';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39614,13 +39614,35 @@ function wmsCxContagem(p){
     setTimeout(function(){ inp.focus(); },60);
   });
 }
+// v1.0.1464 (CH-0102): pedido só de amostras — pergunta em quantas caixas ele foi fechado (uma etiqueta por caixa)
+function wmsCxCaixasAmostra(p,def){
+  return new Promise(function(res){
+    var d=document.createElement('div'); d.id='wms-cx-amo'; d.className='modal-overlay'; d.style.zIndex='5300'; d.style.alignItems='center';
+    var sc=ge('col-scan'); if(sc){ sc.disabled=true; sc.blur(); }
+    d.innerHTML='<div class="modal" style="max-width:420px;text-align:center"><div style="font-size:12px;color:var(--text3);letter-spacing:.4px">PEDIDO '+ecomEsc(p.numero_pedido)+' · SÓ AMOSTRAS</div>'
+      +'<div style="font-size:20px;font-weight:800;margin:8px 0 4px">Em quantas CAIXAS este pedido foi fechado?</div><div style="font-size:12.5px;color:var(--text2);margin-bottom:12px">Sai uma etiqueta para cada caixa. Se for um pacote só, confirme 1.</div>'
+      +'<input id="wms-cx-amo-in" type="number" inputmode="numeric" min="1" max="60" value="'+(parseInt(def,10)||1)+'" style="font-size:32px;font-weight:800;text-align:center;width:160px;padding:8px;border:2px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--text)">'
+      +'<div style="margin-top:14px"><button class="btn btn-p" id="wms-cx-amo-ok">Confirmar (Enter)</button></div></div>';
+    document.body.appendChild(d);
+    var inp=ge('wms-cx-amo-in'), fim=function(){ var v=parseInt(inp.value,10); if(isNaN(v)||v<1){ inp.focus(); inp.select(); return; } d.remove(); if(sc) sc.disabled=false; res(v); };
+    ge('wms-cx-amo-ok').onclick=fim;
+    inp.addEventListener('keydown',function(e){ e.stopPropagation(); if(e.key==='Enter'){ e.preventDefault(); fim(); } if(e.key==='Escape'){ e.preventDefault(); } });
+    inp.addEventListener('blur',function(){ setTimeout(function(){ if(ge('wms-cx-amo')) inp.focus(); },30); });
+    setTimeout(function(){ inp.focus(); inp.select(); },60);
+  });
+}
 // v1.0.1422: nº de caixas da etiqueta interna = volumes da própria nota (mesma regra de caixas do faturamento)
 async function wmsCxVolsNf(p){
   // v1.0.1461 (CH-0098): pedido só de amostras (descrição começa com o parâmetro amostra_prefixo do depositante) é um pacote: 1 etiqueta,
   //   mesmo que a nota (emitida antes da regra) traga mais volumes
   try{ var _pf=String(wmsCxCfg(p).amostra_prefixo||'').trim().toUpperCase();
     if(_pf){ var _its=await dbSelect('wms_pedido_itens','pedido_id=eq.'+p.id+'&select=descricao')||[];
-      if(_its.length&&_its.every(function(i){ return String(i.descricao||'').trim().toUpperCase().indexOf(_pf)===0; })) return 1; } }catch(_ea){}
+      if(_its.length&&_its.every(function(i){ return String(i.descricao||'').trim().toUpperCase().indexOf(_pf)===0; })){
+        // v1.0.1464 (CH-0102): amostra nem sempre cabe em um pacote só — a bancada informa quantas caixas fechou (Enter = 1, ou o que já foi informado);
+        //   o número fica no pedido (parametros.amostra_caixas) e vale também na reimpressão
+        var _ja=parseInt((p._par||{}).amostra_caixas,10)||1, _nc=await wmsCxCaixasAmostra(p,_ja); _nc=Math.min(Math.max(parseInt(_nc,10)||1,1),60);
+        if(_nc!==parseInt((p._par||{}).amostra_caixas,10)) await wmsCxParSet(p,{amostra_caixas:_nc});
+        return _nc; } } }catch(_ea){}
   try{ var d=await dbSelect('wms_pedido_docs','pedido_id=eq.'+p.id+'&tipo=eq.nfe_xml&select=conteudo&limit=1'); var x=String((d&&d[0]&&d[0].conteudo)||''), n=0, m, re=/<qVol>(\d+)<\/qVol>/g; p._semXml=!x;   // v1.0.1452: sem XML não dá para saber os volumes
     while((m=re.exec(x))) n+=parseInt(m[1],10)||0; return Math.min(Math.max(n,1),60); }catch(_e){ return 1; }
 }
