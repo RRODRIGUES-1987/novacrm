@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1464 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1465 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1464';
+const APP_VERSION='v1.0.1465';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -6001,7 +6001,45 @@ function capaBtnEditarDados(c){
   var ok=capaPodeEditarDados(c);
   return '<button class="btn btn-sm"'+(ok?' onclick="capaEditarDados(\''+c.id+'\')"':' disabled title="Capa já faturada ou inutilizada — os dados de registro não podem mais ser alterados"')+'>✏ Editar dados</button>'
     +(capaPodeEditarFiscal(c)?'<button class="btn btn-sm" onclick="capaEditarFiscal(\''+c.id+'\')" title="NF, valor da NF e DOC/OS — também depois de conferida ou faturada">✏ NF · valor · DOC</button>':'')   // v1.0.1354
-    +(capaPodeObs(c)?'<button class="btn btn-sm" onclick="capaObsNova(\''+c.id+'\')" title="Registrar uma observação com motivo (cancelamento, acerto fiscal, complemento…)">＋ Observação</button>':'');   // v1.0.1407
+    +(capaPodeObs(c)?'<button class="btn btn-sm" onclick="capaObsNova(\''+c.id+'\')" title="Registrar uma observação com motivo (cancelamento, acerto fiscal, complemento…)">＋ Observação</button>':'')   // v1.0.1407
+    +(capaPodeAtualizarServ(c)?'<button class="btn btn-sm" onclick="capaAtualizarServicos(\''+c.id+'\')" title="Traz para esta capa os serviços que entraram ou mudaram de nome na tabela tarifária depois que ela foi criada (não mexe no que já foi digitado)">↻ Serviços da tabela</button>':'');   // v1.0.1465
+}
+// v1.0.1465: a capa guarda os serviços da tabela do dia em que foi criada. Este botão inclui os que entraram depois
+//   (marcados para o tipo da capa) e acerta o nome dos que mudaram na tabela — o rascunho da fatura casa capa e tabela
+//   pelo nome do serviço. Não apaga serviço nem mexe em quantidade. Só capa não faturada.
+function capaPodeAtualizarServ(c){ return !!c && !!c.tabela_id && !c.fatura_id && ['faturada','inutilizada'].indexOf(c.status)<0 && capaPodeEditarReg(); }
+async function capaAtualizarServicos(id){
+  var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!capaPodeAtualizarServ(c)) return;
+  try{
+    var campo=c.tipo==='expedicao'?'cap_expedicao':'cap_recebimento', itens=[];
+    var quadros=await dbSelect('tabelas_quadros','tabela_id=eq.'+c.tabela_id+'&order=ordem.asc')||[];
+    for(var qi=0;qi<quadros.length;qi++){ var its=await dbSelect('tabelas_itens','quadro_id=eq.'+quadros[qi].id+'&order=ordem.asc')||[]; its.forEach(function(it){ if(it[campo]&&it.servico) itens.push(it); }); }
+    if(!itens.length){ showToast('A tabela deste cliente não tem serviço marcado para capa de '+(c.tipo==='expedicao'?'expedição':'recebimento')+'.','amber'); return; }
+    var servs=await dbSelect('processo_capa_servicos','capa_id=eq.'+c.id+'&order=ordem.asc')||[];
+    var un=function(x){ return fcdNorm(x&&x.unidade_cobranca); };
+    var curto=function(it){ var u=String(it.unidade_cobranca||'').trim(), n=String(it.servico||'').trim(); return u&&n.slice(-(u.length+2))==='('+u+')'?n.slice(0,n.length-u.length-2).trim():n; };
+    var incluir=[], renomear=[], usados={};
+    itens.forEach(function(it){
+      var ex=servs.find(function(sv){ return !usados[sv.id]&&fcdNorm(sv.servico)===fcdNorm(it.servico)&&un(sv)===un(it); });
+      if(ex){ usados[ex.id]=1; return; }
+      var ant=servs.find(function(sv){ return !usados[sv.id]&&fcdNorm(sv.servico)===fcdNorm(curto(it))&&un(sv)===un(it); });
+      if(ant){ usados[ant.id]=1; renomear.push({sv:ant,nome:it.servico}); return; }
+      incluir.push(it);
+    });
+    if(!incluir.length&&!renomear.length){ showToast('A capa '+c.numero+' já está com todos os serviços da tabela.','green'); return; }
+    var msg='Atualizar os serviços da capa '+c.numero+' pela tabela tarifária?\n';
+    if(incluir.length) msg+='\nIncluir ('+incluir.length+'):\n'+incluir.map(function(it){ return '• '+it.servico+(it.unidade_cobranca?' ('+it.unidade_cobranca+')':''); }).join('\n');
+    if(renomear.length) msg+='\n\nAcertar o nome ('+renomear.length+'):\n'+renomear.map(function(r){ return '• '+r.sv.servico+' → '+r.nome; }).join('\n');
+    msg+='\n\nO que já foi digitado na capa não muda.';
+    if(!confirm(msg)) return;
+    var ordem=servs.reduce(function(a,sv){ return Math.max(a,+sv.ordem||0); },-1);
+    for(var i=0;i<renomear.length;i++) await dbUpdate('processo_capa_servicos',renomear[i].sv.id,{servico:renomear[i].nome});
+    for(var j=0;j<incluir.length;j++) await dbInsert('processo_capa_servicos',{capa_id:c.id,servico:incluir[j].servico,unidade_cobranca:incluir[j].unidade_cobranca||null,realizado:false,quantidade:null,ordem:++ordem});
+    if(typeof _capaVerCache!=='undefined'&&_capaVerCache) delete _capaVerCache[c.id];
+    if(typeof capaDig!=='undefined'&&capaDig&&capaDig.id===c.id) capaDig=null;
+    showToast('Capa '+c.numero+': '+(incluir.length?incluir.length+' serviço(s) incluído(s)':'')+(incluir.length&&renomear.length?' · ':'')+(renomear.length?renomear.length+' nome(s) acertado(s)':''),'green');
+    render();
+  }catch(e){ showToast('Não atualizei os serviços: '+(e.message||e),'red'); }
 }
 // v1.0.1354: NF, valor da NF e DOC/OS editáveis a qualquer momento (cobertura fiscal, DOC/OS cancelado, complemento),
 // entrada e saída, inclusive depois de faturada — só admin, ADM e financeiro. Cada troca fica nas observações; a fatura já emitida não muda.
