@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1468 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1469 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1468';
+const APP_VERSION='v1.0.1469';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39417,6 +39417,8 @@ function wmsCxBloqueio(p){
     return ''; }
   if(n.st==='rejeitada'||n.st==='denegada') return 'nota '+(n.num||'')+' '+n.st+' pela SEFAZ'+(n.mot?': '+n.mot:'');
   if(n.num) return 'nota '+n.num+' ainda não autorizada pela SEFAZ';
+  // v1.0.1469: sem nota porque o cliente mudou a quantidade no SAP depois da importação → diz o motivo e quem acerta
+  if(n.div&&n.div.length) return 'QUANTIDADE ALTERADA NO SAP depois que o pedido entrou no VERUS ('+n.div.map(function(d){ return d.sku+': VERUS '+d.verus+' × SAP '+d.sap; }).join(' · ')+'). A nota não sai assim. Chame a Torre: o acerto é em WMS › Pedidos, no aviso vermelho do topo';
   return 'pedido ainda sem nota fiscal';
 }
 function wmsCxBloqueados(){ if(!wmsCx||!wmsCx.fila) return []; return wmsCx.fila.map(function(id){return wmsCx.peds[id];}).filter(function(p){ return p&&!wmsCxFeito(p)&&p._bloq; }); }
@@ -39518,8 +39520,8 @@ async function wmsCxCarregar(filtro){
   res.forEach(function(r){ var c=conts[r.conteudo_id]||{}, sku=String(c.sku||r.sku||'').trim(), lote=String(c.lote||'').trim(), k=wmsEndChao(sku,lote), m=por[r.pedido_id]; if(!m) return;
     if(!m[k]) m[k]={sku:sku,descricao:c.descricao||'',lote:lote,end:k,qtd:0,conf:0}; m[k].qtd+=Number(r.qtd||0); });
   peds.forEach(function(p){ p._linhas=Object.values(por[p.id]).sort(function(a,b){return a.end.localeCompare(b.end);}); var par=p.parametros||{}; if(typeof par==='string'){ try{ par=JSON.parse(par); }catch(_e){ par={}; } } p._par=par; });
-  try{ var mnf={}; (await wmsSelIn('intg_pedidos','pedido_verus_id',ids,'select=pedido_verus_id,nf_st:payload->>nota_status,nf_num:payload->>nota_numero,nf_mot:payload->>nota_motivo&order=pedido_verus_id')).forEach(function(n){ mnf[n.pedido_verus_id]=n; });
-    peds.forEach(function(p){ var n=mnf[p.id]||{}; p._nf={st:n.nf_st||'',num:n.nf_num||'',mot:n.nf_mot||'',tem:!!mnf[p.id]}; });
+  try{ var mnf={}; (await wmsSelIn('intg_pedidos','pedido_verus_id',ids,'select=pedido_verus_id,nf_st:payload->>nota_status,nf_num:payload->>nota_numero,nf_mot:payload->>nota_motivo,erro:erro_msg&order=pedido_verus_id')).forEach(function(n){ mnf[n.pedido_verus_id]=n; });
+    peds.forEach(function(p){ var n=mnf[p.id]||{}; p._nf={st:n.nf_st||'',num:n.nf_num||'',mot:n.nf_mot||'',tem:!!mnf[p.id],div:wmsSapDivParse(n.erro)}; });
   }catch(_e){ peds.forEach(function(p){ p._nf={st:'',num:'',mot:''}; }); }
   peds.forEach(function(p){ p._bloq=wmsCxBloqueio(p); });
   return peds.filter(function(p){ return p._linhas.length; });
@@ -47233,6 +47235,7 @@ function rWmsPedidos_i(){
   }).join('');
 
   return `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-sm" onclick="wmsNovoPedidoModal()">＋ Novo pedido</button><button class="btn btn-sm" onclick="wmsImportarPedidosModal()">\u{1F4E5} Importar pedidos</button></div>${cards}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${chips}</div>${_chipsOC}
+  ${(wmsSapDivCarregar(),wmsSapDivBannerHtml())}
   <div class="sechdr" style="gap:10px">
     <select class="fi" id="wms-ped-cli" onchange="wmsPedFiltroCliente=this.value;wmsPedFiltroOnda='';wmsPedPodarSelecao();render()" style="height:36px;width:auto;min-width:200px">
       <option value="">Todos os depositantes</option>${optCli}
@@ -47860,6 +47863,72 @@ async function wmsPedDevolverSapSalvar(id){
   if(x.ok) showToast('Pedido '+(p.numero_pedido||'')+' devolvido: lista fechada e lotes tirados no SAP. O cliente já pode alterar.'+(sep.length?' Contra-ordem gerada (WMS → Separação).':''),'green');
   else showToast('Separação desfeita aqui, mas o SAP ainda não liberou: '+(x.erro||'sem resposta')+'. A integração tenta de novo sozinha em até 5 minutos.','amber');
   render();
+}
+// ═══ v1.0.1469 · QUANTIDADE ALTERADA NO SAP DEPOIS DA IMPORTAÇÃO ═══
+// O VERUS não relê os itens de um pedido do SAP já importado. Se o cliente muda a quantidade lá, o faturamento recusa
+// ("lotes somam X, a linha pede Y") e o pedido fica sem nota. Aqui o pedido aparece em vermelho no topo de WMS › Pedidos,
+// com a diferença por SKU, e é acertado em um clique: cancela a separação aqui e reimporta do SAP como pedido novo.
+var _wmsSapDiv={em:0,lista:[],busy:false};
+function wmsSapDivParse(msg){
+  var out=[], re=/linha\s+(\d+)\s+\(([^)]+)\):\s*lotes somam\s+([\d.]+),\s*a linha pede\s+([\d.]+)/gi, m;
+  while((m=re.exec(String(msg||'')))) out.push({linha:Number(m[1]),sku:String(m[2]).trim(),verus:Number(m[3]),sap:Number(m[4])});
+  return out;
+}
+function wmsSapDivAtivos(){
+  var cid=company&&company.id;
+  return (_wmsSapDiv.lista||[]).filter(function(d){ var p=(wmsPedidos||[]).find(function(x){return x.id===d.id;}); return !!p&&p.company_id===cid&&p.status!=='excluido'; });
+}
+async function wmsSapDivCarregar(forcar){
+  var cid=company&&company.id; if(!cid||_wmsSapDiv.busy) return;
+  if(!forcar&&Date.now()-_wmsSapDiv.em<60000) return;
+  _wmsSapDiv.busy=true;
+  try{
+    var rows=await dbSelect('intg_pedidos','company_id=eq.'+cid+'&status_importacao=eq.importado&pedido_verus_id=not.is.null&erro_msg=ilike.*lotes%20somam*&select=numero,pedido_verus_id,erro_msg,nota:payload->>nota_docentry&limit=200')||[];
+    _wmsSapDiv.lista=rows.filter(function(r){return !r.nota;}).map(function(r){ return {id:r.pedido_verus_id,numero:String(r.numero||''),itens:wmsSapDivParse(r.erro_msg),cortado:String(r.erro_msg||'').length>=500}; }).filter(function(d){return d.itens.length;});
+    _wmsSapDiv.em=Date.now();
+    var el=ge('wms-sapdiv-banner'); if(el) el.outerHTML=wmsSapDivBannerHtml();
+  }catch(e){ console.warn('[sap-div]',e&&e.message||e); }
+  finally{ _wmsSapDiv.busy=false; }
+}
+function wmsSapDivBannerHtml(){
+  var l=wmsSapDivAtivos();
+  if(!l.length) return '<div id="wms-sapdiv-banner"></div>';
+  return '<div id="wms-sapdiv-banner" style="background:var(--red-bg);border:1.5px solid var(--red-text);border-radius:10px;padding:11px 14px;margin-bottom:12px">'
+    +'<div style="font-size:13px;font-weight:700;color:var(--red-text)">&#9888; '+l.length+(l.length===1?' pedido com quantidade diferente do SAP':' pedidos com quantidade diferente do SAP')+' &mdash; sem nota e sem checkout at&eacute; acertar</div>'
+    +'<div style="font-size:12px;color:var(--text2);margin:3px 0 8px">O cliente alterou o pedido no SAP depois que ele entrou no VERUS. Clique no pedido para ver a diferen&ccedil;a e acertar.</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap">'+l.map(function(d){ return '<button class="btn btn-sm" style="border-color:var(--red-text);color:var(--red-text);font-weight:700" onclick="wmsSapDivModal(\''+d.id+'\')">Pedido '+ecomEsc(d.numero)+' &middot; '+d.itens.length+(d.itens.length===1?' item':' itens')+'</button>'; }).join('')+'</div></div>';
+}
+function wmsSapDivModal(id){
+  var d=wmsSapDivAtivos().find(function(x){return x.id===id;}), p=(wmsPedidos||[]).find(function(x){return x.id===id;}); if(!d||!p) return;
+  var n=function(v){ return Number(v||0).toLocaleString('pt-BR'); };
+  var th='padding:7px 10px;background:#1e3a5f;color:#fff;font-size:11px;font-weight:600', td='padding:7px 10px;border-bottom:1px solid var(--border);font-size:13px';
+  var linhas=d.itens.map(function(i){ var pr=(wmsProdutos||[]).find(function(x){return String(x.sku)===i.sku&&x.cliente_id===p.cliente_id;})||{}, df=i.sap-i.verus;
+    return '<tr><td style="'+td+';font-family:monospace;font-weight:700">'+ecomEsc(i.sku)+'</td><td style="'+td+';color:var(--text2)">'+ecomEsc(pr.descricao||'')+'</td><td style="'+td+';text-align:right">'+n(i.verus)+'</td><td style="'+td+';text-align:right;font-weight:700">'+n(i.sap)+'</td><td style="'+td+';text-align:right;font-weight:700;color:var(--red-text)">'+(df>0?'+':'')+n(df)+'</td></tr>'; }).join('');
+  var sep=wmsPedItensSeparados(id), b=wmsPedBloqueioExclusao(p), pode=wmsPedPodeExcluirPerfil(), trava=(!pode?'seu perfil não pode excluir pedido: chame a Torre':b);
+  var corpo='<div style="font-size:13px;line-height:1.5">O pedido entrou no VERUS com uma quantidade e o cliente mudou no SAP depois. Enquanto os dois n&atilde;o forem iguais, a nota n&atilde;o sai.</div>'
+    +'<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="'+th+';text-align:left">SKU</th><th style="'+th+';text-align:left">Produto</th><th style="'+th+';text-align:right">No VERUS</th><th style="'+th+';text-align:right">No SAP</th><th style="'+th+';text-align:right">Diferen&ccedil;a</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    +(d.cortado?'<div style="font-size:11px;color:var(--text3)">Pode haver mais itens diferentes al&eacute;m destes.</div>':'')
+    +(trava?'<div style="background:var(--amber-bg);color:var(--amber-text);padding:9px 12px;border-radius:8px;font-size:12px">N&atilde;o d&aacute; para acertar por aqui agora: '+ecomEsc(trava)+'.</div>'
+      :'<div style="font-size:13px;line-height:1.5"><b>Acertar pelo SAP</b> deixa o VERUS igual ao SAP:<br>1. cancela a separa&ccedil;&atilde;o deste pedido aqui'+(sep.length?' (<b>'+sep.length+'</b> item(ns) j&aacute; separados no sistema viram <b>contra-ordem</b>)':'')+';<br>2. fecha a lista no SAP e traz o pedido de novo, como pedido novo, com as quantidades do SAP.<br><br>Depois &eacute; s&oacute; gerar a lista e separar. O que j&aacute; foi separado fisicamente continua valendo: confira com a lista nova e separe s&oacute; a diferen&ccedil;a.<br><span style="color:var(--text3)">Se a quantidade errada for a do SAP, o cliente corrige l&aacute; primeiro.</span></div>');
+  if(trava) portModal('Quantidade diferente do SAP &middot; pedido '+ecomEsc(d.numero),corpo,'portClose()',{saveLabel:'Entendi',width:'640px'});
+  else portModal('Quantidade diferente do SAP &middot; pedido '+ecomEsc(d.numero),corpo,"wmsSapDivAcertar('"+id+"')",{saveLabel:'Acertar pelo SAP',width:'640px'});
+}
+async function wmsSapDivAcertar(id){
+  var p=(wmsPedidos||[]).find(function(x){return x.id===id;}); if(!p) return;
+  var b=wmsPedBloqueioExclusao(p); if(b){ portErr('Não dá para acertar: '+b); return; }
+  var sep=wmsPedItensSeparados(id), quem=(profile&&profile.full_name)||(cu&&cu.email)||'', agora=new Date().toISOString();
+  var num=p.numero_pedido||'', ref=(p.numero_curto?'OS '+p.numero_curto+' · ':'')+num;
+  portSaving();
+  try{ await wmsPedExcluirCore(p,'Quantidade alterada no SAP: reimportado com as quantidades do SAP',sep,quem,agora,ref); }
+  catch(e){ portErr('Erro: '+String(e&&e.message||e)); return; }
+  var x={}; try{ var r=await sapAcao('reimportar',{pedido_id:id}); x=(r&&r.resultados&&r.resultados[0])||r||{}; }catch(e){ x={ok:false,erro:String(e&&e.message||e)}; }
+  _wmsSapDiv.lista=(_wmsSapDiv.lista||[]).filter(function(d){return d.id!==id;});
+  portClose();
+  if(x.ok){ try{ await loadWmsData(company.id); }catch(_e){} }
+  if(typeof render==='function') render();
+  var co=sep.length?'<br><br>Contra-ordem gerada em WMS › Separação para o que já estava separado no sistema.':'';
+  if(x.ok) portModal('Pedido '+ecomEsc(num)+' acertado','<div style="font-size:13px;line-height:1.5">O pedido voltou do SAP como pedido novo, com as quantidades de lá'+((x.importados||[]).length?'':' (entra na próxima sincronização, em até 5 minutos)')+'.<br><br><b>Agora:</b> gere a lista de separação e separe a diferença.'+co+'</div>','portClose()',{saveLabel:'Entendi'});
+  else portModal('Pedido '+ecomEsc(num)+': falta reimportar','<div style="font-size:13px;line-height:1.5">A separação foi cancelada aqui, mas o SAP não devolveu o pedido agora: <b>'+ecomEsc(x.erro||'sem resposta da integração')+'</b>.<br><br><b>Agora:</b> em WMS › Pedidos, clique em "🗑 Excluídos", abra o pedido '+ecomEsc(num)+' e clique em \"↻ Reimportar do SAP\".'+co+'</div>','portClose()',{saveLabel:'Entendi'});
 }
 function wmsContraOrdensHtml(){
   const cos=(wmsContraOrdens||[]).filter(c=>c.company_id===company?.id&&c.status==='pendente');
