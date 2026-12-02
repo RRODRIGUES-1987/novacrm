@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1466 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1467 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1466';
+const APP_VERSION='v1.0.1467';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -47777,6 +47777,18 @@ async function wmsPedExcluirSalvar(id){
   const ref=(p.numero_curto?'OS '+p.numero_curto+' · ':'')+(p.numero_pedido||'');
   portSaving();
   try{
+    await wmsPedExcluirCore(p,motivo,sep,quem,agora,ref);
+    portClose();
+    showToast('Pedido '+(p.numero_pedido||'')+' excluído'+(sep.length?' · contra-ordem gerada (WMS → Separação)':''),'green');
+    render();
+  }catch(e){
+    const m=String(e&&e.message||e);
+    portErr(/wms_contra_ordens|excluido_|schema cache|column/i.test(m)?'Rode o SQL da v1.0.1171 antes de excluir (tabela de contra-ordens / colunas de exclusão).':'Erro: '+m);
+  }
+}
+// v1.0.1467: núcleo da exclusão (também usado por "Devolver ao SAP para ajuste")
+async function wmsPedExcluirCore(p,motivo,sep,quem,agora,ref){
+  {
     // 1) contra-ordem primeiro: se a tabela não existir, nada é alterado
     for(const x of sep){
       await dbInsert('wms_contra_ordens',{company_id:company?.id,pedido_id:p.id,pedido_ref:ref,tarefa_id:x.t.id,sku:x.t.sku||null,descricao:x.t.descricao||null,
@@ -47799,13 +47811,51 @@ async function wmsPedExcluirSalvar(id){
     wmsListaPedidos=(wmsListaPedidos||[]).filter(lp=>lp.pedido_id!==p.id);
     wmsPedSelecionados.delete(p.id);
     if(sep.length){ try{ wmsContraOrdens=await dbSelectAll('wms_contra_ordens',`company_id=eq.${company?.id}&status=eq.pendente&order=created_at.asc`); }catch(_e){} }
-    portClose();
-    showToast('Pedido '+(p.numero_pedido||'')+' excluído'+(sep.length?' · contra-ordem gerada (WMS → Separação)':''),'green');
-    render();
-  }catch(e){
-    const m=String(e&&e.message||e);
-    portErr(/wms_contra_ordens|excluido_|schema cache|column/i.test(m)?'Rode o SQL da v1.0.1171 antes de excluir (tabela de contra-ordens / colunas de exclusão).':'Erro: '+m);
   }
+}
+// v1.0.1467 · DEVOLVER AO SAP PARA AJUSTE — pedido do SAP que precisa ser corrigido pelo cliente (IE, quantidade, item, depósito):
+//   o VERUS desfaz a separação aqui (o que já foi separado vira contra-ordem), fecha a lista de separação no SAP e tira os lotes do
+//   pedido de venda (o pedido volta para "Aberto" no SAP e pode ser alterado). Quando o cliente alterar, a integração traz de novo como
+//   pedido novo; se só o cadastro mudou, use "↻ Reimportar do SAP". Com nota válida no SAP não age: a nota precisa ser cancelada antes.
+function wmsPedBtnDevolverSap(p){
+  if(!p||p.origem!=='sap_b1'||['excluido','cancelado','cancelada'].includes(p.status)||!wmsPedPodeExcluirPerfil()) return '';
+  const b=wmsPedBloqueioExclusao(p);
+  return b?`<button class="btn btn-sm" disabled title="${ecomEsc('Não dá para devolver: '+b)}">↩ Devolver ao SAP para ajuste</button>`
+          :`<button class="btn btn-sm" onclick="wmsPedDevolverSapModal('${p.id}')" title="Desfaz a separação aqui e devolve o pedido para Aberto no SAP, para o cliente corrigir (IE, quantidade, item). Depois da correção o pedido volta sozinho.">↩ Devolver ao SAP para ajuste</button>`;
+}
+async function wmsPedDevolverSapModal(id){
+  const p=wmsPedidos.find(x=>x.id===id); if(!p) return;
+  const b=wmsPedBloqueioExclusao(p); if(b){ showToast('Não dá para devolver: '+b,'amber'); return; }
+  let ip=null; try{ ip=((await dbSelect('intg_pedidos','pedido_verus_id=eq.'+id+'&select=id,numero,payload,erro_msg'))||[])[0]||null; }catch(_e){}
+  if(!ip){ showToast('Este pedido não está ligado a um pedido do SAP.','amber'); return; }
+  const pl=ip.payload||{};
+  if(pl.nota_docentry&&pl.nota_status!=='cancelada'){
+    portModal('Devolver ao SAP · '+ecomEsc(p.numero_pedido||''),
+      `<div style="font-size:13px;line-height:1.5">Este pedido já tem a <b>NF ${ecomEsc(pl.nota_numero||pl.nota_docentry)}</b> no SAP (${ecomEsc(pl.nota_status||'sem retorno da SEFAZ')}). Enquanto a nota existir, o SAP não deixa alterar o pedido.<br><br>Primeiro, o faturamento (Mônica) cancela a nota no SAP. Quando o VERUS ler o cancelamento (até alguns minutos), este botão passa a funcionar.</div>`,
+      'portClose()',{saveLabel:'Entendi'});
+    return;
+  }
+  const sep=wmsPedItensSeparados(id);
+  portModal('Devolver ao SAP para ajuste · '+ecomEsc(p.numero_pedido||''),
+    `<div style="font-size:13px;line-height:1.5;margin-bottom:12px">O VERUS vai:<br>1. cancelar a separação deste pedido aqui${sep.length?` (<b>${sep.length}</b> item(ns) já separados viram <b>contra-ordem</b> para voltar ao endereço)`:''};<br>2. fechar a lista de separação no SAP e tirar os lotes do pedido de venda — o pedido volta para <b>Aberto</b> e o cliente consegue alterar.<br><br>Quando o cliente alterar o pedido no SAP, o VERUS traz de novo como pedido novo. Se a correção for só no cadastro (IE, endereço), depois use <b>↻ Reimportar do SAP</b> neste pedido.</div>
+     <label class="fl">O que o cliente precisa corrigir</label><textarea class="fi" id="wms-dev-motivo" rows="2" placeholder="ex.: IE do destinatário, reduzir Flogicare para 12"></textarea>`,
+    `wmsPedDevolverSapSalvar('${id}')`,{saveLabel:'Devolver ao SAP'});
+}
+async function wmsPedDevolverSapSalvar(id){
+  const p=wmsPedidos.find(x=>x.id===id); if(!p) return;
+  const txt=String((ge('wms-dev-motivo')||{}).value||'').trim();
+  if(!txt){ portErr('Diga o que o cliente precisa corrigir.'); return; }
+  const b=wmsPedBloqueioExclusao(p); if(b){ portErr('Não dá para devolver: '+b); return; }
+  const sep=wmsPedItensSeparados(id), quem=(profile&&profile.full_name)||(cu&&cu.email)||'', agora=new Date().toISOString();
+  const ref=(p.numero_curto?'OS '+p.numero_curto+' · ':'')+(p.numero_pedido||'');
+  portSaving();
+  try{ await wmsPedExcluirCore(p,'Devolvido ao SAP para ajuste: '+txt,sep,quem,agora,ref); }
+  catch(e){ portErr('Erro: '+String(e&&e.message||e)); return; }
+  let x={}; try{ const r=await sapAcao('fechar_lista',{pedido_id:id,motivo:'devolvido para ajuste'}); x=(r&&r.resultados&&r.resultados[0])||r||{}; }catch(e){ x={ok:false,erro:String(e&&e.message||e)}; }
+  portClose();
+  if(x.ok) showToast('Pedido '+(p.numero_pedido||'')+' devolvido: lista fechada e lotes tirados no SAP. O cliente já pode alterar.'+(sep.length?' Contra-ordem gerada (WMS → Separação).':''),'green');
+  else showToast('Separação desfeita aqui, mas o SAP ainda não liberou: '+(x.erro||'sem resposta')+'. A integração tenta de novo sozinha em até 5 minutos.','amber');
+  render();
 }
 function wmsContraOrdensHtml(){
   const cos=(wmsContraOrdens||[]).filter(c=>c.company_id===company?.id&&c.status==='pendente');
@@ -47901,6 +47951,7 @@ function wmsPedidoDetalhe(id){
       <div style="display:flex;align-items:center;gap:8px">
         <button class="btn btn-sm" onclick="wmsTrackModal('${p.id}')">🔍 Rastreabilidade</button>
         ${wmsPedBtnExcluir(p)}
+        ${wmsPedBtnDevolverSap(p)}
         ${wmsPedBtnCortar(p)}
         ${(p.origem==='sap_b1'&&['cancelado','cancelada','excluido'].includes(p.status))?`<button class="btn btn-sm" onclick="wmsSapReimportar('${p.id}')" title="Traz o pedido de volta do SAP como pedido novo (a lista do SAP é fechada e os lotes desalocados antes)">↻ Reimportar do SAP</button>`:''}
         <button class="btn btn-sm" onclick="wmsCapaPedidosPrint(['${p.id}'])" title="Imprime só a capa (resumo + código de barras) para o checkout">🖨 Capa</button>
@@ -51844,6 +51895,7 @@ function wfClassifica(r){
     return {grupo:'cliente',motivo:r.erro_msg||(e==='saldo'?'saldo insuficiente':'produto sem cadastro'),desde:_d0,min:_m0}; }
   // v1.0.1455: nota rejeitada pela SEFAZ e "faturamento não realizado" (faturamento manual) também são travados — antes não apareciam em grupo nenhum.
   //   Erro antigo em pedido que já tem nota não conta mais como travado.
+  if(r.alerta==='cancelado_tratado'&&!pl.nota_docentry) return {grupo:'tratado',desde:desde,min:min};   // v1.0.1467: cancelado no SAP e já tratado no VERUS sai de Travados
   if(pl.nota_status==='rejeitada') return {grupo:'travado',tipo:'Nota rejeitada',quem:'MK fiscal + cliente',motivo:r.erro_msg||('nota '+(pl.nota_numero||'')+' rejeitada pela SEFAZ'),desde:desde,min:min};
   if(!pl.nota_docentry&&/^faturamento não realizado/i.test(r.erro_msg||'')) return {grupo:'travado',tipo:'Faturamento manual',quem:'MK (faturar à mão ou pedir ajuste ao cliente)',motivo:r.erro_msg,desde:desde,min:min};
   if(!pl.nota_docentry&&/importação falhou|recus|não deixou/i.test(r.erro_msg||'')) return {grupo:'travado',tipo:'Integração',quem:'TI',motivo:r.erro_msg,desde:desde,min:min};
