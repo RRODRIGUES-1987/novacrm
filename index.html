@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1474 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1475 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1474';
+const APP_VERSION='v1.0.1475';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -38164,8 +38164,20 @@ async function wmsRomStatus(id,novo){
 }
 
 async function wmsRomRemoverPedido(romId,pedId){
+  // v1.0.1475 (CH-0119): o botão tirava o pedido sem perguntar e sem registro — 57 pedidos da Biobalance saíram no veículo
+  //   e ficaram "conferido", sem baixa de estoque. Agora confirma com motivo, avisa se o pedido está em agendamento e grava no histórico.
+  const _p=(wmsPedidos||[]).find(x=>x.id===pedId)||{}, _r=(wmsRomaneios||[]).find(x=>x.id===romId)||{}, _num=_p.numero_curto||_p.numero_pedido||'';
+  let _agd=null;
+  try{ const _ap=await dbSelect('portal_agendamento_pedidos','pedido_id=eq.'+pedId+'&select=agendamento_id&limit=5')||[];
+    if(_ap.length){ const _a=await dbSelect('portal_agendamentos','id=in.('+_ap.map(x=>x.agendamento_id).join(',')+')&status=in.(confirmado,chegou,realizado)&select=protocolo,status&limit=1')||[]; _agd=_a[0]||null; } }catch(_e){}
+  const _mot=prompt('Remover o pedido '+_num+' do romaneio '+(_r.numero||'')+'?\n\nEle volta a ficar SEM romaneio: não é embarcado e o estoque NÃO é baixado. Se o pedido não vai no veículo, prefira a coleta parcial.'
+    +(_agd?'\n\nATENÇÃO: este pedido está no agendamento '+_agd.protocolo+' ('+_agd.status+'). Se ele foi ou vai no veículo, NÃO remova.':'')
+    +'\n\nMotivo (obrigatório):','');
+  if(_mot==null) return;
+  if(!String(_mot).trim()){ alert('Informe o motivo para remover o pedido do romaneio.'); return; }
   try{
     await dbUpdate('wms_pedidos',pedId,{romaneio_id:null});
+    try{ await wmsPedidoHist(pedId,'removido_romaneio','Retirado do romaneio '+(_r.numero||'')+' · motivo: '+String(_mot).trim()+(_agd?' · estava no agendamento '+_agd.protocolo+' ('+_agd.status+')':'')); }catch(_h){}
     const p=wmsPedidos.find(x=>x.id===pedId);if(p)p.romaneio_id=null;
     await wmsRecalcRomaneio(romId);
     if(typeof showToast==='function')showToast('Pedido removido do romaneio.','green');
