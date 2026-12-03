@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1469 | Gerado: 2026-12-02 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1470 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1469';
+const APP_VERSION='v1.0.1470';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -42739,7 +42739,12 @@ async function invCxProcurarWms(cands, s){
       var r=await dbSelect('wms_pallets','company_id=eq.'+cid+'&rg=eq.'+n+(dep?'&depositante_id=eq.'+dep:'')+'&select=id,rg,endereco_id,endereco_codigo,status,galpao&limit=1'); if(r&&r[0]) pal=r[0]; }
     if(!pal){ for(var j=0;j<cands.length&&!pal;j++){ var c=await dbSelect('wms_pallet_conteudo','status=eq.ativo&controles->>RG anterior=eq.'+encodeURIComponent(cands[j])+'&select=pallet_id&limit=1').catch(function(){return [];});
         if(c&&c[0]){ var r2=await dbSelect('wms_pallets','id=eq.'+c[0].pallet_id+(dep?'&depositante_id=eq.'+dep:'')+'&select=id,rg,endereco_id,endereco_codigo,status,galpao'); if(r2&&r2[0]) pal=r2[0]; } } }
-    if(pal) cont=await dbSelect('wms_pallet_conteudo','pallet_id=eq.'+pal.id+'&status=eq.ativo&select=sku,descricao,qtd_fiscal,controles')||[];
+    if(pal) cont=await dbSelect('wms_pallet_conteudo','pallet_id=eq.'+pal.id+'&status=eq.ativo&select=sku,descricao,qtd_fiscal,qtd_controle,controles')||[];
+    if(pal&&cont.length){   // v1.0.1470: o que já foi separado para pedido (aguardando embarque) não conta no endereço
+      var _sp=await invSepPendente(dep,[pal.id]), _tinha=cont.length;
+      cont=cont.map(function(c){ var d=invSepAplicar(_sp.mapa,pal.id,c); return Object.assign({},c,{qtd_fiscal:d.saldo}); }).filter(function(c){ return (Number(c.qtd_fiscal)||0)>0.0005; });
+      if(_tinha&&!cont.length){ invCxMsg('erro','RG '+wmsRgFmt(pal.rg)+' já foi separado para pedido e aguarda embarque: não conta neste endereço. Leve a caixa para a expedição e avise o líder.'); invCxRefresh(); return; }
+    }
   }catch(e){ pal=null; }
   if(!pal||!cont.length){ invCxMsg('erro','Etiqueta '+s+' não encontrada no WMS'+(pal?' (caixa sem saldo)':'')+'. Separe a caixa e conte-a em "Contar por produto".'); invCxRefresh(); return; }
   var key='wms|'+pal.id;
@@ -43271,6 +43276,35 @@ async function invNumerarNovas(novas,byEnd,cega){
 //  sobre os RGs ativos do depositante, lidos na hora de gerar.
 // ═══════════════════════════════════════════════════════════════════
 function invEhWms(inv){ inv=inv||invData; return !!(inv && inv.tipo==='depositante' && inv.cliente_id); }
+// v1.0.1470 · SEPARADO E AINDA NÃO EMBARCADO — a baixa do RG só acontece no embarque, mas a caixa (ou a parte dela) já saiu do endereço.
+//   Devolve {mapa:{'<pallet_id>|<SKU>':qtd separada (un. de controle)}, peds:{pedido_id:1}}. Vale a tarefa não cancelada, com quantidade separada,
+//   cuja reserva continua 'reservada' (no embarque ela vira 'consumida' e o saldo do RG já foi baixado).
+async function invSepPendente(dep, palletIds){
+  var cid=company&&company.id, mapa={}, peds={}, ts=[], i;
+  var sel='&status=neq.cancelada&qtd_separada=gt.0&select=id,pallet_id,sku,qtd_separada,pedido_id,reserva_id&order=id.asc';
+  if(palletIds){
+    for(i=0;i<palletIds.length;i+=100) ts=ts.concat(await invFetchAll('wms_tarefas_separacao','pallet_id=in.('+palletIds.slice(i,i+100).join(',')+')'+sel)||[]);
+    var rid=ts.map(function(t){return t.reserva_id;}).filter(Boolean), ok={};
+    for(i=0;i<rid.length;i+=100){ ((await invFetchAll('wms_reservas','id=in.('+rid.slice(i,i+100).join(',')+')&status=eq.reservada&select=id&order=id.asc'))||[]).forEach(function(r){ ok[r.id]=1; }); }
+    ts=ts.filter(function(t){ return t.reserva_id&&ok[t.reserva_id]; });
+  } else {
+    var rs=await invFetchAll('wms_reservas','company_id=eq.'+cid+'&cliente_id=eq.'+dep+'&status=eq.reservada&select=id&order=id.asc')||[];
+    var ids=rs.map(function(r){return r.id;});
+    for(i=0;i<ids.length;i+=100) ts=ts.concat(await invFetchAll('wms_tarefas_separacao','reserva_id=in.('+ids.slice(i,i+100).join(',')+')'+sel)||[]);
+  }
+  var visto={};
+  ts.forEach(function(t){ if(!t.pallet_id||visto[t.id]) return; visto[t.id]=1;
+    var k=t.pallet_id+'|'+String(t.sku||'').trim().toUpperCase(); mapa[k]=(mapa[k]||0)+(Number(t.qtd_separada)||0); if(t.pedido_id) peds[t.pedido_id]=1; });
+  return {mapa:mapa,peds:peds};
+}
+// aplica o desconto em uma linha de conteúdo do RG; devolve o saldo fiscal que continua no endereço e consome o mapa (mesmo SKU em mais de um lote)
+function invSepAplicar(mapa, palletId, c){
+  var k=palletId+'|'+String(c.sku||'').trim().toUpperCase(), sp=mapa[k]||0, qf=Number(c.qtd_fiscal)||0, qc=Number(c.qtd_controle)||0;
+  if(!(sp>0)||!(qf>0)) return {saldo:qf,desc:0};
+  var base=qc>0?qc:qf, usa=Math.min(sp,base), d=Math.min(qf, qc>0?usa*(qf/qc):usa);
+  mapa[k]=sp-usa;
+  return {saldo:Math.round((qf-d)*1000)/1000, desc:Math.round(d*1000)/1000};
+}
 var _invWms={inv:null,rows:null}, _invSelEnds={}, _invSelF={q:'',rua:'',nivel:''}, _invSelAgg=null, _invSelQtd={}, _invSelTem={};
 async function invWmsCarregar(force){
   if(!invData) return [];
@@ -43283,20 +43317,24 @@ async function invWmsCarregar(force){
   var em={}; ends.forEach(function(e){ em[e.id]=e; });
   var pm={}; pals.forEach(function(p){ pm[p.id]=p; });
   var ids=pals.map(function(p){return p.id;}), rows=[];
+  var _sep; try{ _sep=await invSepPendente(dep,null); }catch(e){ throw new Error('não consegui ler o que já está separado para pedido ('+(e.message||e)+'). Tente de novo.'); }   // v1.0.1470
+  var _sepPc=0, _sepCx=0;
   for(var i=0;i<ids.length;i+=150){
-    var ct=await invFetchAll('wms_pallet_conteudo','pallet_id=in.('+ids.slice(i,i+150).join(',')+')&status=eq.ativo&select=id,pallet_id,sku,descricao,qtd_fiscal,un_fiscal,controles&order=id.asc')||[];
+    var ct=await invFetchAll('wms_pallet_conteudo','pallet_id=in.('+ids.slice(i,i+150).join(',')+')&status=eq.ativo&select=id,pallet_id,sku,descricao,qtd_fiscal,qtd_controle,un_fiscal,controles&order=id.asc')||[];
     var _vc={}; ct=ct.filter(function(c){ if(_vc[c.id]) return false; _vc[c.id]=1; return true; });
     ct.forEach(function(c){
       var p=pm[c.pallet_id]; if(!p) return; var e=em[p.endereco_id]||{};
       var ant=c.controles&&(c.controles['RG anterior']||c.controles.rg_anterior);
+      var _ds=invSepAplicar(_sep.mapa,c.pallet_id,c);   // v1.0.1470: o que já foi separado para pedido não está mais no endereço
+      if(_ds.desc>0){ _sepPc+=_ds.desc; if(_ds.saldo<=0.0005){ _sepCx++; return; } }
       rows.push({endereco:String(e.codigo||p.endereco_codigo||'').toUpperCase(), cod_produto:c.sku, desc_produto:c.descricao||null,
         referencia:(typeof wmsRgFmt==='function'?wmsRgFmt(p.rg):('RG '+p.rg))+(ant?(' · ant. '+ant):''),
-        qtde_saldo:Number(c.qtd_fiscal)||0, qtde_empenhada:0, unidade_medida:c.un_fiscal||null,
+        qtde_saldo:_ds.saldo, qtde_empenhada:_ds.desc, unidade_medida:c.un_fiscal||null,
         _rua:e.rua||null, _nivel:e.nivel||null, _posicao:e.posicao||null, _dep:e.galpao||null});
     });
   }
   rows=rows.filter(function(r){ return r.endereco; });
-  _invWms={inv:invSel,rows:rows};
+  _invWms={inv:invSel,rows:rows,sep:{pc:_sepPc,cx:_sepCx,peds:Object.keys(_sep.peds).length}};
   return rows;
 }
 async function invSelRender(){
@@ -43367,11 +43405,12 @@ async function invGerarFichasWms(){
     var tem={}, maxN=0; ex.forEach(function(f){ tem[String(f.endereco||'').toUpperCase()]=1; maxN=Math.max(maxN,Number(f.ficha_num)||0); });
     var novos=ends.filter(function(e){ return !tem[e]; }).sort();
     if(!novos.length){ showToast('Esses endereços já têm ficha neste inventário.','amber'); return; }
-    if(!confirm('Gerar '+novos.length+' ficha(s) com o saldo atual do WMS?'+(ends.length>novos.length?'\n('+(ends.length-novos.length)+' endereço(s) já tinham ficha e foram ignorados.)':''))) return;
+    var _sp=_invWms.sep||{}, _spTxt=_sp.pc>0?('\n\nJá descontado do saldo: '+Math.round(_sp.pc).toLocaleString('pt-BR')+' pç separadas para '+_sp.peds+' pedido(s) que ainda não embarcaram'+(_sp.cx?' ('+_sp.cx+' caixa(s) inteira(s) fora da contagem)':'')+'. Elas não estão mais no endereço e não entram na ficha.'):'';   // v1.0.1470
+    if(!confirm('Gerar '+novos.length+' ficha(s) com o saldo atual do WMS?'+(ends.length>novos.length?'\n('+(ends.length-novos.length)+' endereço(s) já tinham ficha e foram ignorados.)':'')+_spTxt)) return;
     var set={}; novos.forEach(function(e){ set[e]=1; });
     var base=rows.filter(function(r){ return set[r.endereco]; }).map(function(r){
       return {inventario_id:invSel,endereco:r.endereco,endereco_raw:r.endereco,cod_produto:r.cod_produto,desc_produto:r.desc_produto,
-              referencia:r.referencia,qtde_saldo:r.qtde_saldo,qtde_empenhada:0,unidade_medida:r.unidade_medida}; });
+              referencia:r.referencia,qtde_saldo:r.qtde_saldo,qtde_empenhada:r.qtde_empenhada||0,unidade_medida:r.unidade_medida}; });
     if(base.length) await invBulkInsert('inventario_base',base);
     var fichas=novos.map(function(e,j){ var a=agg[e];
       return {inventario_id:invSel,ficha_num:maxN+j+1,endereco:a.end,dep:a.dep,nivel:a.nivel,rua:a.rua,posicao:a.posicao,tem_estrutura:true,
@@ -43380,7 +43419,7 @@ async function invGerarFichasWms(){
     var tot=ex.length+fichas.length;
     await dbUpdate('inventarios',invSel,{status:'em_contagem',fichas_count:tot,base_count:(Number(invData.base_count)||0)+base.length,end_count:tot,escopo:escopo,escopo_valor:valor||null});
     invBaseCache=null; _invSelEnds={};
-    showToast(fichas.length+' ficha(s) gerada(s) com o saldo do WMS','green');
+    showToast(fichas.length+' ficha(s) gerada(s) com o saldo do WMS'+(_sp.pc>0?' · '+Math.round(_sp.pc).toLocaleString('pt-BR')+' pç já separadas ficaram de fora':''),'green');
     invLoad();
   }catch(e){ showToast('Erro ao gerar fichas: '+(e.message||e),'red'); }
 }
@@ -43946,8 +43985,50 @@ function invEncReadTermo(){
     drNome:v('trm-dr-nome'), drCargo:v('trm-dr-cargo'), drCpf:v('trm-dr-cpf'), drTel:v('trm-dr-tel'), drEmail:v('trm-dr-email'),
     depNome:(invEncCtx.termo&&invEncCtx.termo.depNome)||'', dtIni:v('trm-dt-ini'), dtFim:v('trm-dt-fim'), dtEnc:v('trm-dt-enc'), obs:v('trm-obs') };
 }
+// v1.0.1470 · caixas que o coletor achou em outro endereço e JÁ MOVEU no WMS durante a contagem (movimentação com origem 'inventario').
+//   A base da ficha é a foto do início: a caixa continua aparecendo como falta na origem e sobra no destino. No caderno ela sai do De-Para
+//   pendente e vai para a aba "Ja movido na contagem". Vale também para inventário já encerrado (lê o histórico do RG).
+async function invEncMovidos(){
+  var inv=invData||{}; if(!invEhWms(inv)) return [];
+  var cid=company&&company.id, f='company_id=eq.'+cid+'&tipo=eq.movimentacao&origem=eq.inventario&created_at=gte.'+encodeURIComponent(inv.created_at)
+    +(inv.encerrado_em?'&created_at=lte.'+encodeURIComponent(inv.encerrado_em):'')+'&select=id,pallet_id,endereco_de,endereco_para,created_at,usuario_nome&order=created_at.asc,id.asc';
+  var ev=await invFetchAll('wms_pallet_eventos',f)||[]; if(!ev.length) return [];
+  var pids=[], vp={}; ev.forEach(function(e){ if(e.pallet_id&&!vp[e.pallet_id]){ vp[e.pallet_id]=1; pids.push(e.pallet_id); } });
+  var pm={}, cm={}, i;
+  for(i=0;i<pids.length;i+=100){
+    ((await dbSelect('wms_pallets','id=in.('+pids.slice(i,i+100).join(',')+')&depositante_id=eq.'+inv.cliente_id+'&select=id,rg'))||[]).forEach(function(p){ pm[p.id]=p; });
+    ((await dbSelect('wms_pallet_conteudo','pallet_id=in.('+pids.slice(i,i+100).join(',')+')&status=eq.ativo&select=pallet_id,sku,descricao,qtd_fiscal'))||[]).forEach(function(c){ (cm[c.pallet_id]=cm[c.pallet_id]||[]).push(c); });
+  }
+  // quantidade da caixa: a da base deste inventário (foto do início); fora da base, o saldo atual do RG
+  var base=await invFetchAll('inventario_base','inventario_id=eq.'+invSel+'&referencia=not.is.null&select=endereco,cod_produto,desc_produto,qtde_saldo,referencia&order=id.asc')||[], bRg={};
+  base.forEach(function(b){ var r=invCxRefParse(b.referencia).rg; if(!r) return; (bRg[String(+r)]=bRg[String(+r)]||[]).push(b); });
+  var out=[];
+  ev.forEach(function(e){ var p=pm[e.pallet_id]; if(!p||!e.endereco_para) return;
+    var de=String(e.endereco_de||'').toUpperCase(), para=String(e.endereco_para||'').toUpperCase(); if(de===para) return;
+    var bs=(bRg[String(+p.rg)]||[]).filter(function(b){ return String(b.endereco||'').toUpperCase()===de; });
+    var its=bs.length?bs.map(function(b){ return {cod:b.cod_produto,desc:b.desc_produto||'',qtd:parseFloat(b.qtde_saldo)||0}; })
+                     :(cm[p.id]||[]).map(function(c){ return {cod:c.sku,desc:c.descricao||'',qtd:Number(c.qtd_fiscal)||0}; });
+    its.forEach(function(it){ if(it.cod&&it.qtd>0) out.push({rg:p.rg,cod:it.cod,desc:it.desc,qtd:it.qtd,de:de,para:para,em:e.created_at,por:e.usuario_nome||''}); });
+  });
+  return out;
+}
+// abate das diferenças o que já foi movido: devolve cópia das linhas com dif pendente e _mov (quanto da diferença já está resolvido)
+function invEncAbateMovidos(rows, movs){
+  var R=rows.map(function(r){ return Object.assign({},r,{_mov:0}); }), ix={};
+  R.forEach(function(r){ if(r.cod) ix[String(r.endereco||'').toUpperCase()+'|'+r.cod]=r; });
+  movs.forEach(function(m){
+    var rp=ix[m.para+'|'+m.cod], rd=ix[m.de+'|'+m.cod], a=0;
+    // só abate o que aparece dos dois lados (sobra no destino e falta na origem): o total por produto não muda
+    if(rp&&rd&&rp.dif!=null&&rd.dif!=null&&rp.dif>0.001&&rd.dif<-0.001){ a=Math.min(m.qtd,rp.dif,-rd.dif);
+      rp.dif=Math.round((rp.dif-a)*1000)/1000; rp._mov+=a; rd.dif=Math.round((rd.dif+a)*1000)/1000; rd._mov-=a; }
+    m.abatido=a;
+  });
+  return R;
+}
 async function invEncDePara(){
   var ctx=invEncCtx; if(!ctx)return; if(typeof showToast==='function')showToast('Gerando caderno de inventario...','blue');
+  var _movs=[]; try{ _movs=await invEncMovidos(); }catch(_e){ _movs=[]; if(typeof showToast==='function')showToast('Não consegui ler as caixas já movidas na contagem: o De-Para sai completo.','amber'); }
+  var _rowsOrig=ctx.rows; ctx=Object.assign({},ctx,{rows:invEncAbateMovidos(_rowsOrig,_movs)});   // v1.0.1470
   var XLSX=await import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs');
   var fmt=function(n){ return Math.round((n||0)*1000)/1000; };
   var descMap={}; ctx.rows.forEach(function(r){ if(r.cod&&!descMap[r.cod])descMap[r.cod]=r.desc||''; });
@@ -43991,8 +44072,10 @@ async function invEncDePara(){
       Descricao:(descMap[r.cod]||r.desc||''),
       Sistema:fmt(r.sistema),
       Contado:(r.apurado==null?'':fmt(r.apurado)),
-      Diferenca:(r.dif==null?'':fmt(r.dif)),
-      Acao:acao, Origem:orig, Destino:dest
+      Diferenca:(r.dif==null?'':fmt(r.dif+(r._mov||0))),
+      'Ja movido':(r._mov?fmt(r._mov):''),
+      Pendente:(r.dif==null?'':fmt(r.dif)),
+      Acao:((acao==='OK'&&r._mov)?'Ja movido na contagem':acao), Origem:orig, Destino:dest
     };
   });
   data3.sort(function(a,b){ var c=String(a.Endereco).localeCompare(String(b.Endereco)); return c!==0?c:String(a.Produto).localeCompare(String(b.Produto)); });
@@ -44001,6 +44084,11 @@ async function invEncDePara(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data1), 'De-Para');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data2), 'Resumo dos itens');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data3), 'Fichas e acoes');
+  if(_movs.length){   // v1.0.1470
+    var data4=_movs.map(function(m){ return {RG:(typeof wmsRgFmt==='function'?wmsRgFmt(m.rg):m.rg), Produto:m.cod, Descricao:m.desc||descMap[m.cod]||'', Quantidade:fmt(m.qtd), De:m.de, Para:m.para,
+      'Movido em':(function(){ try{ return new Date(m.em).toLocaleString('pt-BR'); }catch(_e){ return m.em||''; } })(), Por:m.por, 'Abatido do De-Para':fmt(m.abatido||0)}; });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data4), 'Ja movido na contagem');
+  }
   XLSX.writeFile(wb, 'CadernoInventario_'+invEncNum()+'.xlsx');
 }
 // ── RESULTADO · planilha no MESMO layout da entrada, com o apontamento ──
