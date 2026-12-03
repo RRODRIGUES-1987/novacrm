@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1472 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1473 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1472';
+const APP_VERSION='v1.0.1473';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39427,6 +39427,7 @@ function wmsCxBloqueio(p){
   if(n.num) return 'nota '+n.num+' ainda não autorizada pela SEFAZ';
   // v1.0.1469: sem nota porque o cliente mudou a quantidade no SAP depois da importação → diz o motivo e quem acerta
   if(n.div&&n.div.length) return 'QUANTIDADE ALTERADA NO SAP depois que o pedido entrou no VERUS ('+n.div.map(function(d){ return d.sku+': VERUS '+d.verus+' × SAP '+d.sap; }).join(' · ')+'). A nota não sai assim. Chame a Torre: o acerto é em WMS › Pedidos, no aviso vermelho do topo';
+  if(p._fb) return '';   // v1.0.1473: pedido com amostra fecha na bancada e a nota sai depois, com as caixas informadas
   return 'pedido ainda sem nota fiscal';
 }
 function wmsCxBloqueados(){ if(!wmsCx||!wmsCx.fila) return []; return wmsCx.fila.map(function(id){return wmsCx.peds[id];}).filter(function(p){ return p&&!wmsCxFeito(p)&&p._bloq; }); }
@@ -39505,6 +39506,7 @@ async function wmsCxRecheck(){
   _wmsCxBusy=true; try{ await wmsCxAbrirFolha(c); }catch(e){ wmsCxFlash('Erro: '+(e.message||e),'red'); } finally{ _wmsCxBusy=false; wmsCxRender(); }
 }
 function wmsCxNfHtml(p){
+  if(p&&p._fb) return '<div style="margin-top:10px;font-size:14px;color:var(--amber-text,#b45309);font-weight:600">Pedido com amostra: ao concluir, informe em quantas caixas fechou. A nota sai depois, com esse número de volumes'+(wmsCxUsaCorreios(p)?', e só então a etiqueta dos Correios':'')+'.</div>';   // v1.0.1473
   if(!wmsCxExigeNf(p)) return ''; var n=p._nf||{};
   return '<div style="margin-top:10px;font-size:14px;color:var(--green-text,#059669);font-weight:600">NF '+ecomEsc(n.num||'')+' autorizada'+(wmsCxUsaCorreios(p)?' &middot; etiqueta dos Correios sai ao concluir':'')+'</div>';
 }
@@ -39531,6 +39533,11 @@ async function wmsCxCarregar(filtro){
   try{ var mnf={}; (await wmsSelIn('intg_pedidos','pedido_verus_id',ids,'select=pedido_verus_id,nf_st:payload->>nota_status,nf_num:payload->>nota_numero,nf_mot:payload->>nota_motivo,erro:erro_msg&order=pedido_verus_id')).forEach(function(n){ mnf[n.pedido_verus_id]=n; });
     peds.forEach(function(p){ var n=mnf[p.id]||{}; p._nf={st:n.nf_st||'',num:n.nf_num||'',mot:n.nf_mot||'',tem:!!mnf[p.id],div:wmsSapDivParse(n.erro)}; });
   }catch(_e){ peds.forEach(function(p){ p._nf={st:'',num:'',mot:''}; }); }
+  // v1.0.1473: depositante com amostra_fecha_bancada — pedido com amostra (só amostra ou misto) e ainda sem nota é fechado na bancada:
+  //   a bancada informa as caixas (parametros.caixas_bancada) e a integração emite a nota depois, com esse número de volumes
+  try{ var _fbP=peds.filter(function(p){ return wmsCxCfg(p).amostra_fecha_bancada===true&&!(p._nf&&p._nf.num); });
+    if(_fbP.length){ var _am={}; (await wmsSelIn('wms_pedido_itens','pedido_id',_fbP.map(function(p){return p.id;}),'select=pedido_id,descricao&order=pedido_id')).forEach(function(it){ (_am[it.pedido_id]=_am[it.pedido_id]||[]).push(String(it.descricao||'').trim().toUpperCase()); });
+      _fbP.forEach(function(p){ var pf=String(wmsCxCfg(p).amostra_prefixo||'').trim().toUpperCase(), ds=_am[p.id]||[]; p._fb=!!pf&&ds.some(function(d){ return d.indexOf(pf)===0; }); }); } }catch(_e){}
   peds.forEach(function(p){ p._bloq=wmsCxBloqueio(p); });
   return peds.filter(function(p){ return p._linhas.length; });
 }
@@ -39574,12 +39581,15 @@ async function wmsCxAbrirPedido(num){
   var p=peds[0];
   if(wmsCxFeito(p)&&p.status==='conferido'){   // v1.0.1426: reimpressão — imprime de novo e volta a esperar o bipe da etiqueta
     wmsCx={modo:'pedido',fila:[p.id],peds:{},msg:'',msgcolor:''}; wmsCx.peds[p.id]=p;
+    if(p._fb&&wmsCxUsaCorreios(p)){ if(typeof ecomBeep==='function') ecomBeep();   // v1.0.1473: fechado na bancada, a nota ainda não saiu
+      wmsCxFlash('A nota do pedido '+num+' ainda não saiu (vai com '+((p._par||{}).caixas_bancada||'?')+' volume(s)). A etiqueta dos Correios depende dela: tente de novo em alguns minutos','amber'); return; }
     wmsCxProg('Pedido '+num+': reimprimindo a etiqueta…');
     try{ if(wmsCxUsaCorreios(p)) p._cor=await wmsCxCorreios(p); else { p._vols=await wmsCxVolsNf(p); p._volsBip={}; } }
     catch(e){ wmsCxProg(null); if(typeof ecomBeep==='function') ecomBeep(); wmsCxFlash('Não consegui reimprimir a etiqueta do pedido '+num+': '+(e.message||e),'red'); return; }
     _wmsCxUlt=p; try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf,p._cor.vols); else wmsCxEtiquetaPrint(p); }catch(e){ wmsCxProg(null); }
     var _semN=wmsCxSemNota(p), _nvR=(!p._cor&&p._vols>1)?p._vols:1;   // v1.0.1452
     if(!_semN&&p._par&&p._par.etiqueta_sem_nota) await wmsCxParSet(p,{etiqueta_sem_nota:null});
+    if(p._par&&p._par.aguarda_nota_bancada) await wmsCxParSet(p,{aguarda_nota_bancada:null,etiqueta_impressa_em:p._par.etiqueta_impressa_em||new Date().toISOString()});   // v1.0.1473: 1ª etiqueta dos Correios do pedido fechado na bancada
     wmsCx.pendingLabel=p.id; wmsCxFlash('REIMPRESSÃO do pedido '+num+' (já estava conferido) · '+(_nvR>1?(_nvR+' etiquetas (1/'+_nvR+' a '+_nvR+'/'+_nvR+'): bipe todas'):'1 etiqueta: bipe para confirmar')+(_semN?' · A NOTA AINDA NÃO CHEGOU AO VERUS: saiu como volume único':''),'amber'); return; }
   if(wmsCxFeito(p)){ wmsCxFlash('Pedido '+num+' já está '+p.status+': não há o que conferir','amber'); return; }
   if(p._bloq){ if(typeof ecomBeep==='function') ecomBeep(); wmsCxFlash('Pedido '+num+' NÃO PODE SER EMBALADO: '+p._bloq,'red'); return; }
@@ -39667,11 +39677,11 @@ function wmsCxContagem(p){
   });
 }
 // v1.0.1464 (CH-0102): pedido só de amostras — pergunta em quantas caixas ele foi fechado (uma etiqueta por caixa)
-function wmsCxCaixasAmostra(p,def){
+function wmsCxCaixasAmostra(p,def,tag){
   return new Promise(function(res){
     var d=document.createElement('div'); d.id='wms-cx-amo'; d.className='modal-overlay'; d.style.zIndex='5300'; d.style.alignItems='center';
     var sc=ge('col-scan'); if(sc){ sc.disabled=true; sc.blur(); }
-    d.innerHTML='<div class="modal" style="max-width:420px;text-align:center"><div style="font-size:12px;color:var(--text3);letter-spacing:.4px">PEDIDO '+ecomEsc(p.numero_pedido)+' · SÓ AMOSTRAS</div>'
+    d.innerHTML='<div class="modal" style="max-width:420px;text-align:center"><div style="font-size:12px;color:var(--text3);letter-spacing:.4px">PEDIDO '+ecomEsc(p.numero_pedido)+' · '+(tag||'SÓ AMOSTRAS')+'</div>'
       +'<div style="font-size:20px;font-weight:800;margin:8px 0 4px">Em quantas CAIXAS este pedido foi fechado?</div><div style="font-size:12.5px;color:var(--text2);margin-bottom:12px">Sai uma etiqueta para cada caixa. Se for um pacote só, confirme 1.</div>'
       +'<input id="wms-cx-amo-in" type="number" inputmode="numeric" min="1" max="60" value="'+(parseInt(def,10)||1)+'" style="font-size:32px;font-weight:800;text-align:center;width:160px;padding:8px;border:2px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--text)">'
       +'<div style="margin-top:14px"><button class="btn btn-p" id="wms-cx-amo-ok">Confirmar (Enter)</button></div></div>';
@@ -39685,6 +39695,7 @@ function wmsCxCaixasAmostra(p,def){
 }
 // v1.0.1422: nº de caixas da etiqueta interna = volumes da própria nota (mesma regra de caixas do faturamento)
 async function wmsCxVolsNf(p){
+  var _cb=parseInt((p._par||{}).caixas_bancada,10); if(_cb>0) return Math.min(_cb,60);   // v1.0.1473: caixas informadas na bancada (a nota sai com o mesmo número)
   // v1.0.1461 (CH-0098): pedido só de amostras (descrição começa com o parâmetro amostra_prefixo do depositante) é um pacote: 1 etiqueta,
   //   mesmo que a nota (emitida antes da regra) traga mais volumes
   try{ var _pf=String(wmsCxCfg(p).amostra_prefixo||'').trim().toUpperCase();
@@ -39726,8 +39737,9 @@ var _wmsCxSemConfT=0;
 async function wmsCxSemConf(){
   var el=ge('wms-cx-semconf'); if(!el) return; if(Date.now()-_wmsCxSemConfT<20000&&el.getAttribute('data-ok')==='1') return; _wmsCxSemConfT=Date.now();
   try{ var L=await dbSelect('wms_pedidos','company_id=eq.'+company.id+'&status=eq.conferido&excluido_em=is.null&parametros->>etiqueta_impressa_em=gte.'+hojeLocalISO()+'&parametros->>etiqueta_ok=is.null&select=numero_pedido&order=numero_pedido&limit=80')||[];
+    var LA=[]; try{ LA=await dbSelect('wms_pedidos','company_id=eq.'+company.id+'&status=eq.conferido&excluido_em=is.null&parametros->>aguarda_nota_bancada=not.is.null&select=numero_pedido&order=numero_pedido&limit=80')||[]; }catch(_e){}   // v1.0.1473
     el=ge('wms-cx-semconf'); if(!el) return; el.setAttribute('data-ok','1');
-    el.innerHTML=L.length?'<div style="margin-top:14px;border:1px solid #f59e0b;background:var(--amber-bg,#fef3c7);color:var(--amber-text,#92400e);border-radius:12px;padding:10px 14px;font-size:14px;max-width:760px">⚠ <b>'+L.length+' pedido(s)</b> com etiqueta impressa hoje e <b>sem confirma&ccedil;&atilde;o</b> de que foi colada: '+L.map(function(x){return ecomEsc(x.numero_pedido);}).join(', ')+'.<br><span style="font-size:12.5px">J&aacute; est&atilde;o no romaneio. Para conferir, digite o n&uacute;mero: a etiqueta reimprime e a tela pede a confirma&ccedil;&atilde;o.</span></div>':'';
+    el.innerHTML=(LA.length?'<div style="margin-top:14px;border:1px solid #3b82f6;background:var(--blue-bg,#dbeafe);color:var(--blue-text,#1e40af);border-radius:12px;padding:10px 14px;font-size:14px;max-width:760px">&#128230; <b>'+LA.length+' pedido(s)</b> com amostra fechado(s) na bancada esperando a nota para a etiqueta dos Correios: '+LA.map(function(x){return ecomEsc(x.numero_pedido);}).join(', ')+'.<br><span style="font-size:12.5px">Digite o n&uacute;mero do pedido para imprimir a etiqueta quando a nota sair.</span></div>':'')+(L.length?'<div style="margin-top:14px;border:1px solid #f59e0b;background:var(--amber-bg,#fef3c7);color:var(--amber-text,#92400e);border-radius:12px;padding:10px 14px;font-size:14px;max-width:760px">⚠ <b>'+L.length+' pedido(s)</b> com etiqueta impressa hoje e <b>sem confirma&ccedil;&atilde;o</b> de que foi colada: '+L.map(function(x){return ecomEsc(x.numero_pedido);}).join(', ')+'.<br><span style="font-size:12.5px">J&aacute; est&atilde;o no romaneio. Para conferir, digite o n&uacute;mero: a etiqueta reimprime e a tela pede a confirma&ccedil;&atilde;o.</span></div>':'');
   }catch(_e){}
 }
 // v1.0.1424: depositante com checkout_sem_bipe_produto → a folha do pedido já conclui (produtos conferidos fora do sistema) e imprime a etiqueta
@@ -39741,8 +39753,11 @@ async function wmsCxAuto(){
 async function wmsCxMatar(p){
   var _cxc=await wmsCxCancelado('id=eq.'+p.id);   // v1.0.1439: cancelado no SAP enquanto estava na bancada
   if(_cxc){ wmsCxProg(null); if(wmsCx&&Array.isArray(wmsCx.fila)) wmsCx.fila=wmsCx.fila.filter(function(id){return id!==p.id;}); wmsCxFlashCancelado(_cxc); try{ wmsCxRender(); }catch(_e){} return; }
+  // v1.0.1473: pedido com amostra que fecha na bancada — pergunta as caixas antes de concluir (a nota sai depois com esse número)
+  var _cxB=0;
+  if(p._fb){ wmsCxProg(null); _cxB=await wmsCxCaixasAmostra(p,parseInt((p._par||{}).caixas_bancada,10)||1,'COM AMOSTRA · A NOTA SAI COM ESTE NÚMERO'); _cxB=Math.min(Math.max(parseInt(_cxB,10)||1,1),60); }
   wmsCxProg('Pedido '+p.numero_pedido+': buscando a etiqueta…');
-  if(wmsCxUsaCorreios(p)&&!p._cor){
+  if(wmsCxUsaCorreios(p)&&!p._cor&&!p._fb){
     try{ p._cor=await wmsCxCorreios(p); wmsCx.retry=null; p._etqErro=''; }
     catch(e){ wmsCxProg(null); p._etqErro=String(e.message||e); wmsCx.retry=p.id; ecomBeep(); wmsCxFlash('ETIQUETA DOS CORREIOS NÃO SAIU: '+p._etqErro,'red'); return; }
   }
@@ -39762,14 +39777,20 @@ async function wmsCxMatar(p){
     await dbInsert('wms_conferencias',{company_id:company?.id,unit_id:p.unit_id||null,tipo:1,pedido_id:p.id,cliente_id:p.cliente_id,conferente_id:cu?.id||null,conferente_nome:quem,resultado:'ok',auditoria_status:'ok',
       observacao:'Checkout bancada'+(p._semBipe?' SEM BIPE DE PRODUTO (parâmetro do depositante)':'')+' · '+p._linhas.map(function(l){return l.qtd+'× '+l.end;}).join(' · ')+(wmsCx.onda?' · '+wmsCx.onda:'')});
   }catch(e){ console.warn('[checkout WMS] pós-conferência',e); }
+  if(p._fb){ var _agB=new Date().toISOString();
+    await wmsCxParSet(p,{caixas_bancada:_cxB,caixas_bancada_em:_agB,caixas_bancada_por:quem});
+    if(wmsCxUsaCorreios(p)){   // Correios: a pré-postagem precisa da nota → a etiqueta sai quando o pedido for bipado de novo
+      await wmsCxParSet(p,{aguarda_nota_bancada:_agB}); _wmsCxUlt=p; wmsCxProg(null); ecomBeep();
+      wmsCxFlash('Pedido '+p.numero_pedido+' conferido com '+_cxB+' caixa(s). A etiqueta dos Correios só sai depois da nota (cerca de 10 a 15 min): deixe as caixas separadas e digite o número do pedido de novo para imprimir','amber'); return; } }
   _wmsCxUlt=p;
   if(!p._cor){ p._vols=await wmsCxVolsNf(p); p._volsBip={}; }
   try{ if(p._cor) wmsCxPdfPrint(p._cor.pdf,p._cor.vols); else wmsCxEtiquetaPrint(p); }catch(e){ console.warn('etiqueta',e); }
-  if(wmsCxDanfeAutoLigado(p)) setTimeout(function(){ wmsCxDanfeAuto(p); },1800);   // v1.0.1471 (CH-0111): depois da etiqueta, sem segurar a bancada
+  if(wmsCxDanfeAutoLigado(p)&&!p._fb) setTimeout(function(){ wmsCxDanfeAuto(p); },1800);   // v1.0.1471 (CH-0111): depois da etiqueta, sem segurar a bancada (v1.0.1473: pedido fechado na bancada ainda não tem nota)
   wmsCx.pendingLabel=p.id;
   var _semNota=wmsCxSemNota(p);   // v1.0.1452: nota ainda não chegou → etiqueta saiu 1/1; avisa e marca o pedido
   await wmsCxParSet(p,_semNota?{etiqueta_impressa_em:agora,etiqueta_sem_nota:agora}:{etiqueta_impressa_em:agora}); var _rmI=await wmsCxRomaneio(p);
   wmsCxFlash('Pedido '+p.numero_pedido+' OK'+(_rmI?' · romaneio '+_rmI:(p._romErro?' · NÃO entrou no romaneio: '+p._romErro:''))+' · bipe '+(p._cor?(p._cor.vols>1?('a etiqueta dos Correios (saíram '+p._cor.vols+' iguais: cole uma em cada caixa e bipe uma delas)'):'a etiqueta dos Correios colada na caixa'):((p._vols>1)?('as '+p._vols+' etiquetas coladas nas caixas'):'a etiqueta impressa'))+' para liberar',p._romErro?'amber':'green');
+  if(p._fb) wmsCxFlash('Pedido '+p.numero_pedido+' OK · '+_cxB+' caixa(s): a nota sai em alguns minutos com '+_cxB+' volume(s)'+(_rmI?' · romaneio '+_rmI:'')+' · bipe '+(_cxB>1?('as '+_cxB+' etiquetas coladas nas caixas'):'a etiqueta impressa')+' para liberar'+(wmsCxDanfeAutoLigado(p)?' · a nota A4 NÃO sai agora: imprima depois em DANFE A4':''),'green');
   if(_semNota){ ecomBeep(); wmsCxFlash('Pedido '+p.numero_pedido+' OK, mas A NOTA AINDA NÃO CHEGOU AO VERUS: a etiqueta saiu como volume único (1/1). Se o pedido tiver mais de uma caixa, bipe o número do pedido de novo em alguns minutos para reimprimir · bipe a etiqueta impressa para liberar','amber'); }
 }
 // v1.0.1452: pedido integrado (tem registro de nota), fora dos Correios, sem o XML da nota no VERUS
