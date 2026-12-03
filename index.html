@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1471 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1472 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1471';
+const APP_VERSION='v1.0.1472';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -48005,7 +48005,7 @@ async function wmsSapDivCarregar(forcar){
   if(!forcar&&Date.now()-_wmsSapDiv.em<60000) return;
   _wmsSapDiv.busy=true;
   try{
-    var rows=await dbSelect('intg_pedidos','company_id=eq.'+cid+'&status_importacao=eq.importado&pedido_verus_id=not.is.null&erro_msg=ilike.*lotes%20somam*&select=numero,pedido_verus_id,erro_msg,nota:payload->>nota_docentry&limit=200')||[];
+    var rows=await dbSelect('intg_pedidos','company_id=eq.'+cid+'&status_importacao=eq.importado&situacao_tiny=eq.aprovado&pedido_verus_id=not.is.null&erro_msg=ilike.*lotes%20somam*&select=numero,pedido_verus_id,erro_msg,nota:payload->>nota_docentry&limit=200')||[];
     _wmsSapDiv.lista=rows.filter(function(r){return !r.nota;}).map(function(r){ return {id:r.pedido_verus_id,numero:String(r.numero||''),itens:wmsSapDivParse(r.erro_msg),cortado:String(r.erro_msg||'').length>=500}; }).filter(function(d){return d.itens.length;});
     _wmsSapDiv.em=Date.now();
     var el=ge('wms-sapdiv-banner'); if(el) el.outerHTML=wmsSapDivBannerHtml();
@@ -48041,6 +48041,17 @@ async function wmsSapDivAcertar(id){
   var sep=wmsPedItensSeparados(id), quem=(profile&&profile.full_name)||(cu&&cu.email)||'', agora=new Date().toISOString();
   var num=p.numero_pedido||'', ref=(p.numero_curto?'OS '+p.numero_curto+' · ':'')+num;
   portSaving();
+  // v1.0.1472 (CH-0113, pedido 46157): confere no SAP ANTES de excluir. Pedido fechado (já faturado, inclusive à mão) ou cancelado no SAP
+  // não reimporta; antes a separação era cancelada aqui e o pedido ficava excluído sem volta. Sem conseguir conferir, não altera nada.
+  try{
+    var _ip=((await dbSelect('intg_pedidos','pedido_verus_id=eq.'+id+'&select=pedido_externo_id&limit=1'))||[])[0]||null, _de=_ip?Number(_ip.pedido_externo_id):0;
+    if(!(_de>0)){ portErr('Não achei este pedido na fila do SAP. Nada foi alterado: chame o suporte.'); return; }
+    var _ck=await sapAcao('sl_get',{rota:'Orders('+_de+')?$select=DocEntry,Cancelled,DocumentStatus'}); _ck=(_ck&&_ck.resultados&&_ck.resultados[0])||_ck||{};
+    var _o=null; try{ _o=JSON.parse(_ck.corpo||''); }catch(_e){ _o=null; }
+    if(!_ck.ok||!_o||Number(_o.DocEntry)!==_de){ portErr('Não consegui conferir o pedido no SAP agora ('+String(_ck.erro||_ck.status||'sem resposta da integração')+'). Nada foi alterado: tente de novo em alguns minutos.'); return; }
+    if(_o.Cancelled==='tYES'||_o.DocumentStatus==='bost_Close'){
+      portErr('O pedido '+num+' já está '+(_o.Cancelled==='tYES'?'CANCELADO':'FECHADO (faturado)')+' no SAP, então não volta de lá. Nada foi alterado aqui: não exclua o pedido. Abra um chamado para o suporte'+(_o.Cancelled==='tYES'?'.':' informando o número da nota emitida no SAP.')); return; }
+  }catch(e){ portErr('Não consegui conferir o pedido no SAP agora ('+String(e&&e.message||e)+'). Nada foi alterado.'); return; }
   try{ await wmsPedExcluirCore(p,'Quantidade alterada no SAP: reimportado com as quantidades do SAP',sep,quem,agora,ref); }
   catch(e){ portErr('Erro: '+String(e&&e.message||e)); return; }
   var x={}; try{ var r=await sapAcao('reimportar',{pedido_id:id}); x=(r&&r.resultados&&r.resultados[0])||r||{}; }catch(e){ x={ok:false,erro:String(e&&e.message||e)}; }
