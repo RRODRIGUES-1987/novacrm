@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1481 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1482 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1481';
+const APP_VERSION='v1.0.1482';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -37945,7 +37945,7 @@ function wmsRomaneioDetalhe(id){
       return `<span style="font-size:9px;font-weight:700;padding:2px 7px;border-radius:5px;background:${emb?'var(--green-bg)':'var(--bg2)'};color:${emb?'var(--green-text)':'var(--text2)'}">${emb?'✓':'📦'} ${pl.numero} (${pl.vol_num||'?'}/${pl.vol_total||palsPed.length})</span>`;
     }).join('')}</div>`:'';
     return `<div style="display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border-bottom:1px solid var(--border)">
-      <div style="flex:1;min-width:0"><span style="font-weight:700;font-size:13px">${p.numero_curto||p.numero_pedido}</span>
+      <div style="flex:1;min-width:0"><span style="font-weight:700;font-size:13px">${p.numero_curto||p.numero_pedido}</span><span id="rom-un-${p.id}" style="margin-left:8px;font-size:11px;color:var(--text3)"></span>
         <div style="display:flex;gap:4px;margin-top:4px">${chk(e.separado,'Separado')}${chk(e.conferido,'Conferido')}${chk(e.unitizado,'Unitizado')}</div>
         ${palsHtml}
       </div>
@@ -37978,7 +37978,7 @@ function wmsRomaneioDetalhe(id){
     ${prismaBox}
     ${btnStatus?`<div style="margin-bottom:12px">${btnStatus}</div>`:''}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <div style="font-size:12px;font-weight:600;color:var(--text2)">Pedidos da carga</div>
+      <div style="font-size:12px;font-weight:600;color:var(--text2)">Pedidos da carga <span id="rom-un-tot" style="font-weight:700;color:var(--text)"></span></div>
       ${podeAdd?`<button class="btn btn-sm" onclick="wmsRomAddPedidoModal('${id}')">+ Adicionar pedido</button>`:''}
     </div>
     <div style="border:1px solid var(--border);border-radius:8px;max-height:300px;overflow:auto">${linhasPed}</div>
@@ -37986,6 +37986,18 @@ function wmsRomaneioDetalhe(id){
       <button class="btn btn-sm" onclick="wmsCancelarRomaneio('${id}')" style="color:var(--red-text)">🗑 Cancelar romaneio</button>
     </div>`,
     'portClose()',{saveLabel:'Fechar',width:'560px'});
+  wmsRomUnidadesTela(peds.map(p=>p.id));   // v1.0.1482 (CH-0128)
+}
+// v1.0.1482 (CH-0128): unidades por pedido e total do romaneio no detalhe (soma dos itens do pedido, sem os cancelados)
+async function wmsRomUnidadesTela(pids){
+  if(!pids||!pids.length) return;
+  try{
+    var its=await wmsSelIn('wms_pedido_itens','pedido_id',pids,'select=pedido_id,quantidade,status')||[], por={}, tot=0;
+    its.forEach(function(i){ if(String(i.status||'')==='cancelado') return; var q=Number(i.quantidade)||0; por[i.pedido_id]=(por[i.pedido_id]||0)+q; tot+=q; });
+    var f=function(n){ return (+n||0).toLocaleString('pt-BR',{maximumFractionDigits:3}); };
+    pids.forEach(function(id){ var el=ge('rom-un-'+id); if(el) el.textContent=por[id]?(f(por[id])+' un.'):''; });
+    var t=ge('rom-un-tot'); if(t) t.textContent='· '+f(tot)+' unidades';
+  }catch(_e){}
 }
 
 // ═══ v1.0.1435 · romaneio sem prisma (como a PE) + impressão em lote ═══
@@ -38049,20 +38061,23 @@ async function wmsRomImprimir(ids){
   if(!roms.length){showToast('Marque ao menos um romaneio.','amber');return;}
   showToast('Montando o(s) romaneio(s)…','blue');
   const e=ecomEsc, fmtKg=n=>(+n||0).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3});
-  let peds=[],docs=[],nfs=[];
+  let peds=[],docs=[],nfs=[],uniPed={};
   try{
     peds=await wmsSelIn('wms_pedidos','romaneio_id',roms.map(r=>r.id),'select=id,romaneio_id,status,numero_pedido,numero_curto,destinatario_nome,cidade,uf,tot_peso,transportadora,cliente_id');
     const pids=peds.map(p=>p.id);
     if(pids.length){
       docs=await wmsSelIn('wms_pedido_docs','pedido_id',pids,'tipo=eq.nfe_xml&select=pedido_id,numero,conteudo');
       nfs=await wmsSelIn('wms_pedido_nfs','pedido_id',pids,'select=pedido_id,numero');
+      // v1.0.1482 (CH-0128): unidades por pedido — só para depositante com parametros.romaneio_unidades = true (desligado por padrão)
+      if(peds.some(p=>wmsCliParam(p.cliente_id,'romaneio_unidades')===true)){ try{ (await wmsSelIn('wms_pedido_itens','pedido_id',pids,'select=pedido_id,quantidade,status')||[]).forEach(i=>{ if(String(i.status||'')!=='cancelado') uniPed[i.pedido_id]=(uniPed[i.pedido_id]||0)+(Number(i.quantidade)||0); }); }catch(_u){} }
     }
   }catch(err){ showToast('Erro ao ler os pedidos: '+(err.message||err),'red'); return; }
   const sheets=[];
   roms.forEach(r=>{
     const ps=peds.filter(p=>p.romaneio_id===r.id).sort((a,b)=>String(a.numero_pedido||'').localeCompare(String(b.numero_pedido||''),'pt-BR',{numeric:true}));
     const cli=clientes.find(c=>c.id===(r.cliente_id||(ps[0]&&ps[0].cliente_id)))||{};
-    let totVol=0,totKg=0,semVol=0;
+    const comUni=wmsCliParam(cli.id,'romaneio_unidades')===true, fmtUn=n=>(+n||0).toLocaleString('pt-BR',{maximumFractionDigits:3});   // v1.0.1482 (CH-0128)
+    let totVol=0,totKg=0,semVol=0,totUn=0;
     const rows=ps.map(p=>{
       const d=docs.find(x=>x.pedido_id===p.id)||{}, xml=String(d.conteudo||'');
       const nfNum=d.numero||nfs.filter(x=>x.pedido_id===p.id).map(x=>x.numero).filter(Boolean).join(', ')||'';
@@ -38071,8 +38086,9 @@ async function wmsRomImprimir(ids){
       if(!kg)kg=+p.tot_peso||0;
       if(vol)totVol+=vol;else semVol++;
       totKg+=kg;
-      return '<tr><td>'+e(p.numero_curto||p.numero_pedido||'')+'</td><td>'+e(nfNum||'—')+'</td><td>'+e(p.destinatario_nome||'')+'</td><td>'+e((p.cidade||'')+(p.uf?('/'+p.uf):''))+'</td><td style="text-align:center">'+(vol||'—')+'</td><td style="text-align:right">'+(kg?fmtKg(kg):'—')+'</td></tr>';
-    }).join('')||'<tr><td colspan="6" style="text-align:center;color:#888">Sem pedidos</td></tr>';
+      const un=uniPed[p.id]||0; totUn+=un;
+      return '<tr><td>'+e(p.numero_curto||p.numero_pedido||'')+'</td><td>'+e(nfNum||'—')+'</td><td>'+e(p.destinatario_nome||'')+'</td><td>'+e((p.cidade||'')+(p.uf?('/'+p.uf):''))+'</td><td style="text-align:center">'+(vol||'—')+'</td>'+(comUni?'<td style="text-align:center">'+(un?fmtUn(un):'—')+'</td>':'')+'<td style="text-align:right">'+(kg?fmtKg(kg):'—')+'</td></tr>';
+    }).join('')||'<tr><td colspan="'+(comUni?7:6)+'" style="text-align:center;color:#888">Sem pedidos</td></tr>';
     const num=String(r.numero||'').split('/')[0];
     const transp=r.transportadora||(ps.find(p=>p.transportadora)||{}).transportadora||'';
     const dataTxt=(r.data?new Date(r.data+'T00:00:00').toLocaleDateString('pt-BR'):'')+(wmsRomCarregadoTxt(r)?' · carregado em '+wmsRomCarregadoTxt(r):'');   // v1.0.1471 (CH-0115)
@@ -38081,9 +38097,9 @@ async function wmsRomImprimir(ids){
       +'<div class="sheet-hd" style="border-bottom:3px solid #111"><div class="sheet-hd-info"><div style="font-size:22px;font-weight:800">ROMANEIO DE CARREGAMENTO</div>'
       +'<div style="font-size:14px;font-weight:700;margin-top:2px">N&ordm; '+e(r.numero||'')+' &middot; '+e(dataTxt)+'</div>'
       +'<div style="margin-top:2px">Depositante: <b>'+e(cli.razao_social||cli.nome||'—')+'</b>'+(transp?' &middot; Transportadora: <b>'+e(transp)+'</b>':'')+'</div></div>'+ecomFolhaBarcode(num)+'</div>'
-      +'<table><thead><tr><th>Pedido</th><th>NF</th><th>Destinat&aacute;rio</th><th>Cidade/UF</th><th>Vol.</th><th>Peso (kg)</th></tr></thead><tbody>'+rows+'</tbody></table>'
+      +'<table><thead><tr><th>Pedido</th><th>NF</th><th>Destinat&aacute;rio</th><th>Cidade/UF</th><th>Vol.</th>'+(comUni?'<th>Unid.</th>':'')+'<th>Peso (kg)</th></tr></thead><tbody>'+rows+'</tbody></table>'
       +'<div class="tot-vol"><span class="tot-vol-lbl">Total de volumes:</span><span class="tot-vol-num">'+(totVol||ps.length)+'</span>'
-      +'<span style="margin-left:20px;font-size:14px;color:#555">'+ps.length+' pedido(s) &middot; '+fmtKg(totKg)+' kg'+(semVol&&totVol?' &middot; '+semVol+' sem volume na NF':'')+(!totVol?' &middot; 1 volume por pedido (sem NF)':'')+'</span></div>'
+      +'<span style="margin-left:20px;font-size:14px;color:#555">'+ps.length+' pedido(s)'+(comUni?' &middot; <b>'+fmtUn(totUn)+' unidades</b>':'')+' &middot; '+fmtKg(totKg)+' kg'+(semVol&&totVol?' &middot; '+semVol+' sem volume na NF':'')+(!totVol?' &middot; 1 volume por pedido (sem NF)':'')+'</span></div>'
       +'<div class="assinaturas">'
       +'<div class="assin"><div class="lbl">MK LOG&Iacute;STICA</div><div class="campo">Nome: ______________________________</div><div class="campo">Documento: __________________________</div><div class="sig">Assinatura</div></div>'
       +'<div class="assin"><div class="lbl">COLETADO POR</div><div class="campo">Nome: ______________________________</div><div class="campo">Placa: ______________________________</div><div class="sig">Assinatura</div></div>'
