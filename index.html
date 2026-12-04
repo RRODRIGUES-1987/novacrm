@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1476 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1477 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1476';
+const APP_VERSION='v1.0.1477';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -42729,6 +42729,86 @@ function invCxMontar(base){
 // v1.0.1476 · INVENTÁRIO POR LISTA DE PRODUTOS (escopo 'produtos'): só os SKUs da base contam; caixa ou produto fora da lista é ignorado no coletor
 function invColSoLista(){ return !!(invCol && invCol.inv && invCol.inv.escopo==='produtos'); }
 function invColNaLista(cod){ var c=String(cod||'').trim().toUpperCase(); return (invCol.catalog||[]).some(function(x){ return String(x.cod||'').trim().toUpperCase()===c; }); }
+// ═══════════════════════════════════════════════════════════════════
+//  v1.0.1477 · INVENTÁRIO DIRIGIDO NO COLETOR (modo caixa, com fichas liberadas)
+//  O coletor indica o próximo endereço: rua → posição → nível (a coluna inteira antes de andar).
+//  O endereço indicado fica reservado 15 min para este aparelho (inventario_tarefas.reservada_por/em),
+//  então dois coletores não recebem o mesmo. "Pular" manda o endereço para o fim da fila.
+//  Bipar outro endereço pede um segundo bipe (sem diálogo) para contar mesmo assim.
+//  A abertura não mostra caixas nem quantidades (não induz a contagem).
+// ═══════════════════════════════════════════════════════════════════
+function invColDirigido(){ return !!(invCol && invCol.modoCaixa && invCol.fichaByEnd && Object.keys(invCol.fichaByEnd).some(function(e){ return (Number(invCol.fichaByEnd[e].rodada_liberada)||0)>=1; })); }
+function invColDevId(){ var k='verus_col_dev', v=null; try{ v=localStorage.getItem(k); if(!v){ v=Math.random().toString(36).slice(2,8); localStorage.setItem(k,v); } }catch(e){ v=invCol._dev||(invCol._dev=Math.random().toString(36).slice(2,8)); } return v; }
+function invColEu(){ return ((profile&&profile.full_name)||(cu&&cu.email)||'coletor')+' · '+invColDevId(); }
+function invColReRender(){ if(invCol.portal){ if(typeof coletorInvRender==='function') coletorInvRender(); } else invColRender(); }
+function invColFila(){
+  var F=invCol.fichaByEnd||{}, n=function(v){ var x=parseInt(String(v==null?'':v).replace(/\D/g,''),10); return isNaN(x)?99999:x; };
+  return Object.keys(F).filter(function(e){ var f=F[e]; return (Number(f.rodada_liberada)||0)>=1 && !invCol.contadosEnd[e]; })
+    .sort(function(a,b){ var A=F[a],B=F[b], pa=invCol.pulados[a]||0, pb=invCol.pulados[b]||0;
+      if(pa!==pb) return pa-pb;
+      return String(A.rua||'').localeCompare(String(B.rua||'')) || n(A.posicao)-n(B.posicao) || n(A.nivel)-n(B.nivel) || a.localeCompare(b); });
+}
+async function invColSugerir(){
+  if(invCol.sugBusy) return; invCol.sugBusy=true;
+  var eu=invColEu(), lim=new Date(Date.now()-15*60000).toISOString(), res={}, pend={};
+  try{
+    var cont=await invFetchAll('inventario_tarefas','inventario_id=eq.'+invCol.id+'&qtd_contada=not.is.null&select=endereco,rodada&order=id.asc')||[];
+    cont.forEach(function(x){ var e=invNorm(x.endereco); (invCol.contadosRod[e]=invCol.contadosRod[e]||{})[Number(x.rodada)||1]=1; });
+    Object.keys(invCol.fichaByEnd).forEach(function(e){ var lib=Math.max(1,Number(invCol.fichaByEnd[e].rodada_liberada)||1); if(invCol.contadosRod[e]&&invCol.contadosRod[e][lib]) invCol.contadosEnd[e]=1; });
+    var pt=await invFetchAll('inventario_tarefas','inventario_id=eq.'+invCol.id+'&qtd_contada=is.null&select=endereco,reservada_por,reservada_em&order=id.asc')||[];
+    pt.forEach(function(x){ var e=invNorm(x.endereco); pend[e]=1; if(x.reservada_por && x.reservada_por!==eu && x.reservada_em && x.reservada_em>lim) res[e]=x.reservada_por; });
+  }catch(e){}
+  var fila=invColFila(), achou=null;
+  for(var i=0;i<fila.length && !achou;i++){
+    var e=fila[i]; if(res[e]) continue;
+    if(!pend[e]){ achou=e; break; }
+    try{
+      var r=await sbFetch('PATCH','/rest/v1/inventario_tarefas?inventario_id=eq.'+invCol.id+'&endereco=eq.'+encodeURIComponent(e)+'&qtd_contada=is.null&or=(reservada_em.is.null,reservada_em.lt.'+encodeURIComponent('"'+lim+'"')+',reservada_por.eq.'+encodeURIComponent('"'+eu+'"')+')',
+        {reservada_por:eu,reservada_em:new Date().toISOString()},tok,{'Prefer':'return=representation'});
+      if(r.ok && Array.isArray(r.data) && r.data.length) achou=e;
+      else if(!r.ok) achou=e;   // sem conseguir reservar, indica assim mesmo
+    }catch(_e){ achou=e; }
+  }
+  invCol.sug=achou; invCol.sugFim=!achou; invCol.sugBusy=false; invCol.sugFila=fila.filter(function(e){ return e!==achou && !res[e]; }).slice(0,2);
+  if(!invCol.end) invColReRender();
+}
+function invColLiberarReserva(e){ if(!e) return; try{ sbFetch('PATCH','/rest/v1/inventario_tarefas?inventario_id=eq.'+invCol.id+'&endereco=eq.'+encodeURIComponent(e)+'&qtd_contada=is.null&reservada_por=eq.'+encodeURIComponent('"'+invColEu()+'"'),{reservada_por:null,reservada_em:null},tok,{'Prefer':'return=minimal'}); }catch(_e){} }
+function invColPular(){ var e=invCol.sug; if(!e) return; invCol.pulados[e]=Date.now(); invColLiberarReserva(e); invCol.sug=null; invCol.dirAviso=null; invColReRender(); }
+function invColDirBip(raw){
+  var code=invParseEnd(raw,invCol.parser)||invNorm(raw); if(!code) return;
+  code=invColResolveEnd(code);
+  if(invCol.sug && code!==invCol.sug && invCol.dirAviso!==code){
+    invCol.dirAviso=code; if(typeof wmsBeep==='function') wmsBeep(true); invColReRender(); return;
+  }
+  if(invCol.sug && code!==invCol.sug) invColLiberarReserva(invCol.sug);
+  invCol.dirAviso=null; invCol.ultimoEnc=null;
+  invColLerEndCode(code);
+}
+function invColDirHTML(box){
+  var esc=function(v){return String(v==null?'':v).replace(/</g,'&lt;');};
+  _colScanHandler=function(raw){ invColDirBip(raw); };
+  if(invCol.sug && invCol.contadosEnd[invCol.sug]) invCol.sug=null;
+  if(!invCol.sug && !invCol.sugBusy && !invCol.sugFim) setTimeout(invColSugerir,0);
+  var ok=invCol.ultimoEnc?'<div style="border-radius:8px;padding:8px 10px;font-weight:600;font-size:13px;background:var(--green-bg);color:var(--green-text);margin-bottom:8px">✓ '+esc(invCol.ultimoEnc)+' encerrado</div>':'';
+  if(invCol.sugFim && !invCol.sug){
+    var falta=invColFila().length;
+    return ok+invColProgresso()+'<div style="border:2px solid #3B6D11;border-radius:12px;padding:16px;text-align:center"><div style="font-size:16px;font-weight:700;color:#3B6D11">'+(falta?'Os endereços que faltam estão com outros coletores':'Todos os endereços liberados foram contados')+'</div>'
+      +(falta?'<div style="font-size:12px;color:var(--text3);margin-top:6px">'+falta+' endereço(s) em contagem por outros coletores.</div><button class="btn btn-sm" style="margin-top:10px" onclick="invCol.sugFim=false;invColReRender()">Procurar de novo</button>':'')+'</div>'
+      +'<div style="font-size:12px;margin:12px 0 4px">Para contar outro endereço, bipe a etiqueta</div>'+box+'<div id="col-msg" style="font-size:12px;margin-top:8px;min-height:18px"></div>';
+  }
+  if(!invCol.sug) return ok+invColProgresso()+'<div style="padding:22px;text-align:center;color:var(--text3);font-size:13px">Buscando o próximo endereço…</div>'+box;
+  var f=invCol.fichaByEnd[invCol.sug]||{};
+  var loc=[f.rua?'Rua '+esc(f.rua):'', f.posicao?'posição '+esc(f.posicao):'', f.nivel?'nível '+esc(f.nivel):''].filter(Boolean).join(' · ');
+  var av=invCol.dirAviso?'<div style="border-radius:8px;padding:8px 10px;font-weight:600;font-size:13px;background:var(--amber-bg);color:var(--amber-text);margin-top:10px">O indicado é o '+esc(invCol.sug)+'. Bipe de novo o '+esc(invCol.dirAviso)+' para contar mesmo assim.'
+    +'<div style="margin-top:6px"><button class="btn btn-sm" onclick="invColDirBip(\''+esc(invCol.dirAviso)+'\')">Contar '+esc(invCol.dirAviso)+'</button></div></div>':'';
+  var dep=(invCol.sugFila||[]).length?'<div style="font-size:11px;color:var(--text3);margin-top:8px">Depois: '+invCol.sugFila.map(esc).join(' · ')+'</div>':'';
+  return ok+invColProgresso()
+    +'<div style="border:2px solid #185FA5;border-radius:12px;padding:12px;text-align:center"><div style="font-size:11px;font-weight:700;color:#185FA5">'+(invCol.ultimoEnc?'PRÓXIMO ENDEREÇO':'VÁ ATÉ O ENDEREÇO')+'</div>'
+    +'<div style="font-size:30px;font-weight:800;letter-spacing:1px;color:#0A2540;margin:4px 0">'+esc(invCol.sug)+'</div><div style="font-size:12px;color:var(--text3)">'+loc+'</div></div>'
+    +'<div style="font-size:12px;font-weight:600;margin:12px 0 4px">Bipe a etiqueta do endereço</div>'+box+av+dep
+    +'<div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:1" onclick="invColPular()">Pular endereço</button></div>'
+    +'<div id="col-msg" style="font-size:12px;margin-top:8px;min-height:18px"></div>';
+}
 function invCxReset(){ invCol.cx={lidas:{},extras:[],pend:null,msg:''}; }
 function invCxMsg(tipo,txt){ invCol.cx.msg='<div style="border-radius:8px;padding:8px 10px;font-weight:600;font-size:13px;background:'+(tipo==='ok'?'var(--green-bg)':tipo==='aviso'?'var(--amber-bg)':'var(--red-bg)')+';color:'+(tipo==='ok'?'var(--green-text)':tipo==='aviso'?'var(--amber-text)':'var(--red-text)')+'">'+txt+'</div>';
   if(typeof wmsBeep==='function') wmsBeep(tipo==='erro'); }
@@ -42736,6 +42816,7 @@ function invCxHTML(){
   var esc=function(v){return String(v==null?'':v).replace(/</g,'&lt;');};
   var box=(typeof coletorScanBox==='function')?coletorScanBox():'<input id="col-scan" class="fi" onkeydown="if(event.key===\'Enter\'){event.preventDefault();coletorScanSubmit(this.value);}">';
   if(!invCol.end){
+    if(invColDirigido()) return invColDirHTML(box);   // v1.0.1477: o coletor indica o próximo endereço
     _colScanHandler=function(raw){ invColLerEndCode(raw); };
     return invColProgresso()+'<div style="font-size:13px;font-weight:600;color:#0A2540;margin-bottom:6px">Bipe o endereço</div>'+box
       +'<div style="font-size:11px;color:var(--text3)">Modo caixa: depois do endereço, bipe a etiqueta de cada caixa.</div><div id="col-msg" style="font-size:12px;margin-top:8px;min-height:18px"></div>';
@@ -42862,6 +42943,7 @@ async function invCxConfirmar(){
   if(!itens.length) itens=[{cod:null,desc:'',qtd:0}];
   invCol.itens=itens;
   var _end=invCol.end, _ext=cx.extras.slice();
+  invCol.ultimoEnc=_end; invCol.sug=null;   // v1.0.1477: a próxima tela já indica o próximo endereço
   await invColConfirmar();
   if(_ext.length){ var mv=await invCxMoverExtras(_end,_ext); if(typeof showToast==='function') showToast(mv.erro?('Caixas não movidas: '+mv.erro):(mv.mov+' caixa(s) movida(s) para '+_end),mv.erro?'red':'green'); }   // v1.0.1463
 }
@@ -42893,7 +42975,8 @@ async function invColCarregar(id){
       if(cod&&!seen[cod]){seen[cod]=1;invCol.catalog.push({cod:cod,desc:b.desc_produto||''});}
     });
     // fichas e contagens já existentes (para não contar duas vezes)
-    var fichas=await invFetchAll('inventario_fichas','inventario_id=eq.'+id+'&select=id,endereco,rodada_liberada,status');
+    var fichas=await invFetchAll('inventario_fichas','inventario_id=eq.'+id+'&select=id,endereco,rodada_liberada,status,rua,posicao,nivel');   // v1.0.1477: rua/posição/nível para o endereço dirigido
+    invCol.sug=null; invCol.sugBusy=false; invCol.sugFim=false; invCol.pulados={}; invCol.dirAviso=null; invCol.ultimoEnc=null;
     invCol.fichaByEnd={}; fichas.forEach(function(f){invCol.fichaByEnd[invNorm(f.endereco)]=f;});
     // v1.0.1098: a 2ª/3ª contagem liberada na ficha passa a valer no coletor (antes ele ficava preso na 1ª)
     var tar=await invFetchAll('inventario_tarefas','inventario_id=eq.'+id+'&qtd_contada=not.is.null&select=endereco,rodada');
