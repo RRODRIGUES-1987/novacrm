@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1479 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1480 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1479';
+const APP_VERSION='v1.0.1480';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -5886,7 +5886,7 @@ function capaVerTela(c){
     +'<button class="btn" onclick="capaDigIniciar(\''+c.id+'\',\'corrigir\')">✏ Corrigir digitação</button>';
   else if(pendConf) acoes='<span style="font-size:12.5px;color:var(--text3)">Aguardando a conferência do financeiro.</span>';
   // v1.0.1067: estornos e inutilização
-  if(c.status==='conferida'&&!c.fatura_id&&capaPodeConferir()) acoes+='<button class="btn" onclick="capaEstornarConferencia(\''+c.id+'\')">↩ Estornar conferência</button>';
+  if(c.status==='conferida'&&capaLivreOuRascunho(c)&&capaPodeConferir()) acoes+='<button class="btn" onclick="capaEstornarConferencia(\''+c.id+'\')"'+(c.fatura_id?' title="A capa está no rascunho de uma fatura ainda não enviada: sai do rascunho e volta quando for conferida de novo"':'')+'>↩ Estornar conferência</button>';   // v1.0.1480: também em fatura rascunho
   if((pendConf||c.status==='devolvida')&&capaPodeEditar()) acoes+='<button class="btn" onclick="capaEstornarDigitacao(\''+c.id+'\')">⟲ Estornar digitação</button>';
   if(c.status!=='faturada'&&c.status!=='inutilizada'&&!c.fatura_id&&capaPodeEditar()) acoes+='<button class="btn" style="color:var(--red-text)" onclick="capaInutilizar(\''+c.id+'\')">⊘ Inutilizar capa</button>';
   return '<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><button class="btn btn-sm" onclick="capaViewId=null;render()">← Voltar</button>'
@@ -5923,7 +5923,13 @@ async function capaReenviar(id){
 // v1.0.1169: editar os dados de registro da capa (data, DOC, NF, motorista, placas…) até a capa entrar numa fatura
 // v1.0.1407: permissão própria (Torre) para editar dados de registro e lançar observação — sem estorno nem inutilização
 function capaPodeEditarReg(){ return capaPodeEditar()||canDo('fat-capas-editar','pode_editar')||canDo('fat-capas-editar','pode_criar'); }
-function capaPodeEditarDados(c){ return !!c && capaPodeEditarReg() && !c.fatura_id && c.status!=='faturada' && c.status!=='inutilizada'; }
+// v1.0.1480: capa em fatura ainda RASCUNHO (não efetivada, não enviada, sem NFS-e) pode ser estornada e corrigida — o rascunho vivo recalcula
+//   (pedido do financeiro: abrir o período, corrigir a capa, a fatura acompanhar e fechar de novo; caso Guarany, nov/2026)
+function capaFatInfo(c){ if(!c||!c.fatura_id) return null; return (faturamento||[]).find(function(f){return f.id===c.fatura_id;})||{id:c.fatura_id,_desconhecida:true}; }
+function capaFatEhRascunho(f){ return !!f && (!!f._desconhecida || (String(f.status||'rascunho')==='rascunho' && !f.enviado_em && !f.nfse_numero)); }
+function capaLivreOuRascunho(c){ return !!c && (!c.fatura_id || capaFatEhRascunho(capaFatInfo(c))); }
+async function capaFatRascunhoConfirmado(c){ if(!c||!c.fatura_id) return true; try{ var r=await dbSelect('faturamento','id=eq.'+c.fatura_id+'&select=id,status,enviado_em,nfse_numero'); var f=r&&r[0]; return !f || (String(f.status||'rascunho')==='rascunho' && !f.enviado_em && !f.nfse_numero); }catch(_e){ return false; } }
+function capaPodeEditarDados(c){ return !!c && capaPodeEditarReg() && capaLivreOuRascunho(c) && c.status!=='faturada' && c.status!=='inutilizada'; }
 function capaPodeObs(c){ return !!c && capaPodeEditarReg() && c.status!=='inutilizada'; }
 var CAPA_OBS_MOTIVOS=['Acerto fiscal','Cancelamento','Complemento','Outros'];
 function capaObsNova(id){
@@ -5999,7 +6005,7 @@ async function capaDocAdd(id,ctx,pref){
 function capaBtnEditarDados(c){
   if(!c||!capaPodeEditarReg()) return '';
   var ok=capaPodeEditarDados(c);
-  return '<button class="btn btn-sm"'+(ok?' onclick="capaEditarDados(\''+c.id+'\')"':' disabled title="Capa já faturada ou inutilizada — os dados de registro não podem mais ser alterados"')+'>✏ Editar dados</button>'
+  return '<button class="btn btn-sm"'+(ok?' onclick="capaEditarDados(\''+c.id+'\')"':' disabled title="Capa em fatura já efetivada/enviada ou inutilizada — os dados de registro não podem mais ser alterados"')+'>✏ Editar dados</button>'
     +(capaPodeEditarFiscal(c)?'<button class="btn btn-sm" onclick="capaEditarFiscal(\''+c.id+'\')" title="NF, valor da NF e DOC/OS — também depois de conferida ou faturada">✏ NF · valor · DOC</button>':'')   // v1.0.1354
     +(capaPodeObs(c)?'<button class="btn btn-sm" onclick="capaObsNova(\''+c.id+'\')" title="Registrar uma observação com motivo (cancelamento, acerto fiscal, complemento…)">＋ Observação</button>':'')   // v1.0.1407
     +(capaPodeAtualizarServ(c)?'<button class="btn btn-sm" onclick="capaAtualizarServicos(\''+c.id+'\')" title="Traz para esta capa os serviços que entraram ou mudaram de nome na tabela tarifária depois que ela foi criada (não mexe no que já foi digitado)">↻ Serviços da tabela</button>':'');   // v1.0.1465
@@ -6007,7 +6013,7 @@ function capaBtnEditarDados(c){
 // v1.0.1465: a capa guarda os serviços da tabela do dia em que foi criada. Este botão inclui os que entraram depois
 //   (marcados para o tipo da capa) e acerta o nome dos que mudaram na tabela — o rascunho da fatura casa capa e tabela
 //   pelo nome do serviço. Não apaga serviço nem mexe em quantidade. Só capa não faturada.
-function capaPodeAtualizarServ(c){ return !!c && !!c.tabela_id && !c.fatura_id && ['faturada','inutilizada'].indexOf(c.status)<0 && capaPodeEditarReg(); }
+function capaPodeAtualizarServ(c){ return !!c && !!c.tabela_id && capaLivreOuRascunho(c) && ['faturada','inutilizada'].indexOf(c.status)<0 && capaPodeEditarReg(); }   // v1.0.1480: também em fatura rascunho
 async function capaAtualizarServicos(id){
   var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!capaPodeAtualizarServ(c)) return;
   try{
@@ -6101,7 +6107,7 @@ var CAPA_CAMPOS_REG=[['data_operacao','Data da operação'],['doc','DOC'],['nf_n
   ['placa_cavalo','Placa cavalo'],['placa_carreta','Placa carreta'],['origem','Origem'],['rg','RG'],['lacre','Lacre'],['tipo_veiculo','Tipo de veículo']];
 function capaEditarDados(id){
   var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!c) return;
-  if(!capaPodeEditarDados(c)){ showToast('Capa já faturada ou inutilizada — os dados de registro não podem mais ser alterados.','amber'); return; }
+  if(!capaPodeEditarDados(c)){ showToast('Capa em fatura já efetivada/enviada ou inutilizada — os dados de registro não podem mais ser alterados.','amber'); return; }
   var v=function(k){ return ecomEsc(c[k]==null?'':String(c[k])); };
   var exp=c.tipo==='expedicao';
   // v1.0.1196: troca do tipo (Recebimento ⇄ Expedição) — só em capa aberta ou devolvida
@@ -6156,7 +6162,8 @@ function capaEditarDados(id){
 }
 async function capaSalvarDados(id){
   var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!c) return;
-  if(!capaPodeEditarDados(c)){ portErr('Capa já faturada ou inutilizada.'); return; }
+  if(!capaPodeEditarDados(c)){ portErr('Capa em fatura já efetivada/enviada ou inutilizada.'); return; }
+  if(c.fatura_id&&!(await capaFatRascunhoConfirmado(c))){ portErr('A fatura desta capa já foi efetivada ou enviada: a capa não pode mais ser alterada.'); return; }   // v1.0.1480
   var novo={}, mud=[];
   CAPA_CAMPOS_REG.forEach(function(par){
     var el=ge('capa-e-'+par[0]); if(!el) return;
@@ -6236,9 +6243,13 @@ function capaRegObs(c,txt){
 async function capaEstornarConferencia(id){
   var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!c) return;
   if(!capaPodeConferir()){ alert('Só quem confere capas pode estornar a conferência.'); return; }
-  if(c.status!=='conferida'||c.fatura_id){ alert('Só dá para estornar a conferência de capa conferida que ainda não entrou em fatura.'); return; }
-  var m=prompt('Motivo do estorno da conferência:',''); if(m==null) return; m=m.trim(); if(!m){ alert('Informe o motivo.'); return; }
-  var up={status:'pendente_conferencia',conferida_em:null,conferida_por:null,observacoes:capaRegObs(c,'Conferência estornada: '+m)};
+  if(c.status!=='conferida'){ alert('Só dá para estornar a conferência de capa conferida.'); return; }
+  // v1.0.1480: capa no rascunho de fatura ainda não efetivada/enviada também pode ser estornada (sai do rascunho; volta ao ser conferida de novo)
+  if(c.fatura_id&&!(await capaFatRascunhoConfirmado(c))){ alert('A fatura desta capa já foi efetivada ou enviada ao cliente: a conferência não pode mais ser estornada.'); return; }
+  var _fi=capaFatInfo(c), _fn=_fi&&_fi.numero_fatura?(' '+_fi.numero_fatura):'';
+  var m=prompt('Motivo do estorno da conferência:'+(c.fatura_id?'\n\nA capa sai do rascunho da fatura'+_fn+' e volta para ele quando for conferida de novo (no Faturamento, use "↻ Atualizar rascunhos"). Se mexer em pallets, reabra o extrato de armazenagem do mês antes.':''),''); if(m==null) return; m=m.trim(); if(!m){ alert('Informe o motivo.'); return; }
+  var up={status:'pendente_conferencia',conferida_em:null,conferida_por:null,observacoes:capaRegObs(c,'Conferência estornada'+(c.fatura_id?' (estava no rascunho da fatura'+_fn+')':'')+': '+m)};
+  if(c.fatura_id) up.fatura_id=null;
   try{ await dbUpdate('processo_capas',id,up); Object.assign(c,up); showToast('Conferência da capa '+c.numero+' estornada.','green'); render(); }catch(e){ alert('Erro: '+(e.message||e)); }
 }
 async function capaEstornarDigitacao(id){
@@ -6760,7 +6771,7 @@ function rFatArmazenagem(){
   h+='<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">'
     +'<span style="padding:8px 12px;border-radius:10px;background:var(--blue-bg);color:var(--blue-text);font-size:13px">Pico: <b>'+nf(R.pico.pallets)+'</b> pallets em '+(R.pico.dia?new Date(R.pico.dia+'T00:00').toLocaleDateString('pt-BR'):'—')+' · Pico de valor: <b>'+nv(R.picoV.valor)+'</b> em '+(R.picoV.dia?new Date(R.picoV.dia+'T00:00').toLocaleDateString('pt-BR'):'—')+'</span>'
     +'<span style="margin-left:auto;display:flex;gap:6px"><button class="btn" onclick="armzPdf()">📄 Extrato (PDF)</button>'
-    +(fechado?((profile&&profile.role==='admin'&&!(qz===1&&R.mesFechado))?'<button class="btn" onclick="armzReabrir()">🔓 Reabrir '+(qz?'a '+nPer:'o mês')+'</button>':(qz===1&&R.mesFechado?'<span style="font-size:12px;color:var(--text3);align-self:center">para reabrir a 1ª, reabra antes a 2ª quinzena</span>':'')):'<button class="btn btn-p" onclick="armzFechar()">🔒 Fechar '+(qz?'a '+nPer:'o mês')+(opNome?' · '+ecomEsc(opNome):'')+'</button>')+'</span></div>';
+    +(fechado?((profile&&['admin','adm','gestor'].indexOf(profile.role)>=0&&!(qz===1&&R.mesFechado))?'<button class="btn" onclick="armzReabrir()">🔓 Reabrir '+(qz?'a '+nPer:'o mês')+'</button>':(qz===1&&R.mesFechado?'<span style="font-size:12px;color:var(--text3);align-self:center">para reabrir a 1ª, reabra antes a 2ª quinzena</span>':'')):'<button class="btn btn-p" onclick="armzFechar()">🔒 Fechar '+(qz?'a '+nPer:'o mês')+(opNome?' · '+ecomEsc(opNome):'')+'</button>')+'</span></div>';
   return h;
 }
 function armzNum(v){ var s=String(v==null?'':v).replace(/[R$\s]/g,'').replace(/−/g,'-'); if(s==='') return null; if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.'); else s=s.replace(/[.,](?=\d{3}\b)/g,''); var n=Number(s); return isNaN(n)?null:n; }
