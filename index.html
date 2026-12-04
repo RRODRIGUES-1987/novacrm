@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1478 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1479 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1478';
+const APP_VERSION='v1.0.1479';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -50064,6 +50064,162 @@ async function wmsSaiExcel(){ var d=wmsSaiData; if(!d) return;
     var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Saída por item');
     XLSX.writeFile(wb,'saida_por_item_'+(d.dep||'wms').replace(/[^A-Za-z0-9]+/g,'_').slice(0,20)+'_'+d.ini+'_'+d.fim+'.xlsx');
   }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
+// ═══ v1.0.1479 · KARDEX (WMS) — movimentação fiscal por item, por produto para bater o estoque com o fiscal do cliente
+//  saldo de abertura (tudo antes da data inicial) + entradas (NF de entrada: entradas recebidas, sem as "previstas") − saídas (NF de saída, item a item do XML autorizado do pedido)
+//  pedido expedido sem XML no VERUS entra pelos itens do pedido, marcado "sem XML"; NF com quantidade diferente do pedido sai marcada
+//  saldo fiscal baixa na EMISSÃO da NF; o estoque físico do VERUS baixa na EXPEDIÇÃO → "NF emitida, não expedida" explica a diferença entre os dois
+var _mf={dep:'',ini:'',fim:'',prod:'',tipo:'sintetico',sku:'',res:null};
+var WMS_MF_EXP=['embarcado','expedido','carregado'];
+function wmsMfView(){
+  var hoje=new Date(), ini=new Date(hoje.getFullYear(),hoje.getMonth(),1);
+  var vIni=_mf.ini||ecomRelFmtISO(ini), vFim=_mf.fim||ecomRelFmtISO(hoje);
+  var lab=function(t){ return '<div style="font-size:11px;color:var(--text3);margin-bottom:3px">'+t+'</div>'; };
+  return '<div style="max-width:1250px;margin:0 auto;padding:4px">'
+    +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><button class="btn btn-sm" onclick="wmsRelVoltar()">&larr; Relatórios</button><b style="font-size:17px">Kardex</b> <span style="font-size:13px;color:var(--text3)">movimentação fiscal por item</span></div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-bottom:12px;line-height:1.45">Saldo de abertura, entradas (NF de entrada) e saídas (NF de saída, item a item do XML) por produto, para bater o estoque com o fiscal do cliente. O saldo fiscal baixa na <b>emissão</b> da NF; o estoque físico do VERUS baixa na <b>expedição</b>.</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);margin-bottom:14px">'
+      +'<div>'+lab('Depositante')+'<select id="mf-dep" style="min-width:200px"><option value="">carregando…</option></select></div>'
+      +'<div>'+lab('Data inicial')+'<input type="date" id="mf-ini" value="'+vIni+'"></div>'
+      +'<div>'+lab('Data final')+'<input type="date" id="mf-fim" value="'+vFim+'"></div>'
+      +'<div>'+lab('Produto (opcional)')+'<input id="mf-prod" placeholder="SKU ou nome" value="'+esc(_mf.prod||'')+'" style="width:160px"></div>'
+      +'<div>'+lab('Tipo')+'<select id="mf-tipo"><option value="sintetico"'+(_mf.tipo==='sintetico'?' selected':'')+'>Sintético (saldo por produto)</option><option value="analitico"'+(_mf.tipo==='analitico'?' selected':'')+'>Analítico (linha a linha por NF)</option></select></div>'
+      +'<button class="btn btn-p btn-sm" onclick="wmsMfGerar()">Gerar</button>'
+    +'</div><div id="mf-res"><div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Escolha o depositante e o período e clique em Gerar.</div></div></div>';
+}
+function wmsMfInit(){ var el=ge('mf-dep'); if(!el) return;
+  var ids={}; (wmsPedidos||[]).forEach(function(p){ if(p.cliente_id) ids[p.cliente_id]=1; });
+  var L=(clientes||[]).filter(function(c){ return ids[c.id]||c.id===_mf.dep; }).sort(function(a,b){ return String(a.nome).localeCompare(String(b.nome)); });
+  el.innerHTML=L.map(function(c){ return '<option value="'+c.id+'"'+(c.id===_mf.dep?' selected':'')+'>'+esc(c.nome||'')+'</option>'; }).join('')||'<option value="">nenhum depositante</option>'; }
+function _mfLoc(ts){ if(!ts) return ''; var d=new Date(ts); if(isNaN(d)) return String(ts).slice(0,16); var p=function(n){ return String(n).padStart(2,'0'); }; return ecomRelFmtISO(d)+'T'+p(d.getHours())+':'+p(d.getMinutes()); }
+function _mfDt(iso){ if(!iso) return ''; var s=String(iso); return s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4)+(s.length>10?' '+s.slice(11,16):''); }
+function _mfN(v){ return Number(v||0).toLocaleString('pt-BR',{maximumFractionDigits:3}); }
+// XML da NF → cabeçalho + itens (cProd, xProd, qCom, lote)
+function wmsMfParseXml(xml){
+  try{ var doc=new DOMParser().parseFromString(String(xml||''),'application/xml');
+    var inf=doc.getElementsByTagName('infNFe')[0]; if(!inf) return null;
+    var first=function(el,tag){ var x=el.getElementsByTagName(tag)[0]; return x?String(x.textContent||'').trim():''; };
+    var ide=inf.getElementsByTagName('ide')[0]||inf, itens=[];
+    var dets=inf.getElementsByTagName('det');
+    for(var i=0;i<dets.length;i++){ var dt=dets[i], pr=dt.getElementsByTagName('prod')[0]||dt;
+      var lt=first(dt,'nLote'); if(!lt){ var mL=/\bLote:?\s*([A-Za-z0-9\-\/.]+)/i.exec(first(dt,'infAdProd')); lt=mL?mL[1]:''; }   // lote: rastro ou texto do item ("Lote L004137  Qtde: 3,00")
+      itens.push({item:dt.getAttribute('nItem')||String(i+1),sku:first(pr,'cProd'),desc:first(pr,'xProd'),qtd:parseFloat(first(pr,'qCom'))||0,un:first(pr,'uCom'),lote:lt}); }
+    return {nNF:first(ide,'nNF'),dhEmi:first(ide,'dhEmi')||first(ide,'dEmi'),tpNF:first(ide,'tpNF'),itens:itens};
+  }catch(_e){ return null; }
+}
+async function wmsMfGerar(){
+  var dep=ge('mf-dep').value, ini=ge('mf-ini').value, fim=ge('mf-fim').value, el=ge('mf-res');
+  _mf.dep=dep; _mf.ini=ini; _mf.fim=fim; _mf.prod=String(ge('mf-prod').value||'').trim(); _mf.tipo=ge('mf-tipo').value; _mf.sku='';
+  if(!dep){ showToast('Escolha o depositante','amber'); return; }
+  if(!ini||!fim||ini>fim){ showToast('Confira o período','amber'); return; }
+  var passo=function(t){ el.innerHTML='<div style="padding:24px;color:var(--text3)">'+t+'</div>'; };
+  try{
+    var cid=company.id, fimTs=fim+'T23:59';
+    passo('Buscando pedidos e entradas…');
+    var peds=(await dbSelectAll('wms_pedidos','company_id=eq.'+cid+'&cliente_id=eq.'+dep+'&excluido_em=is.null&status=not.in.(excluido,cancelado)&select=id,numero_pedido,numero_curto,destinatario_nome,status,created_at,embarcado_em,updated_at')||[])
+      .filter(function(p){ return _mfLoc(p.created_at)<=fimTs; });
+    var ents=(await dbSelectAll('wms_entradas','company_id=eq.'+cid+'&depositante_id=eq.'+dep+'&status=neq.previsto&select=id,numero_entrada,nf_numero,ref_documento,status,created_at,remetente,fornecedor_nome')||[])
+      .filter(function(e){ return _mfLoc(e.created_at)<=fimTs; });
+    var eit=ents.length?await wmsSelIn('wms_entrada_itens','entrada_id',ents.map(function(e){return e.id;}),'select=entrada_id,sku,descricao,qtd_prevista,lote,item_nf'):[];
+    var pids=peds.map(function(p){return p.id;});
+    passo('Lendo as notas fiscais de '+peds.length+' pedido(s)…');
+    var docs=pids.length?await wmsSelIn('wms_pedido_docs','pedido_id',pids,'tipo=eq.nfe_xml&select=pedido_id,numero,conteudo'):[];
+    var pit=pids.length?await wmsSelIn('wms_pedido_itens','pedido_id',pids,'select=pedido_id,sku,descricao,quantidade,lote,status'):[];
+    var lig=[]; try{ lig=pids.length?await wmsSelIn('wms_pedido_nfs','pedido_id',pids,'select=pedido_id,numero,emissao'):[]; }catch(_e){}
+    var prods=await dbSelectAll('wms_produtos','company_id=eq.'+cid+'&cliente_id=eq.'+dep+'&select=sku,descricao')||[];
+    passo('Somando o estoque das caixas…');
+    var pals=await dbSelectAll('wms_pallets','company_id=eq.'+cid+'&depositante_id=eq.'+dep+'&morto_em=is.null&status=not.in.(morto,expedido)&select=id')||[];
+    var cont=pals.length?await wmsSelIn('wms_pallet_conteudo','pallet_id',pals.map(function(x){return x.id;}),'status=eq.ativo&select=sku,qtd_controle'):[];
+    var desc={}; prods.forEach(function(p){ desc[String(p.sku||'').trim().toUpperCase()]=p.descricao||''; });
+    var est={}; cont.forEach(function(c){ var k=String(c.sku||'').trim().toUpperCase(); est[k]=(est[k]||0)+(Number(c.qtd_controle)||0); });
+    var pedBy={}; peds.forEach(function(p){ pedBy[p.id]=p; });
+    var movs=[];
+    var add=function(m){ m.k=String(m.sku||'').trim().toUpperCase(); if(!m.k) return; if(!desc[m.k]&&m.desc) desc[m.k]=m.desc; movs.push(m); };
+    var entBy={}; ents.forEach(function(e){ entBy[e.id]=e; });
+    eit.forEach(function(i){ var e=entBy[i.entrada_id]; if(!e) return;
+      add({data:_mfLoc(e.created_at),tipo:'E',mov:'Entrada',nf:e.nf_numero||String(e.ref_documento||'').replace(/^NF\s*/i,''),item:i.item_nf||'',ref:e.numero_entrada||'',os:'',quem:e.fornecedor_nome||e.remetente||'',lote:i.lote||'',st:e.status||'',emb:'',ent:Number(i.qtd_prevista)||0,sai:0,sku:i.sku,desc:i.descricao,obs:''}); });
+    // itens do pedido por SKU (para conferir com a NF)
+    var pq={}; pit.forEach(function(i){ if(String(i.status||'')==='cancelado') return; var k=i.pedido_id+'|'+String(i.sku||'').trim().toUpperCase(); pq[k]=(pq[k]||0)+(Number(i.quantidade)||0); });
+    var comXml={}, nq={};
+    var parsed=docs.map(function(d){ var x=wmsMfParseXml(d.conteudo); return x?{d:d,x:x}:null; }).filter(Boolean);
+    parsed.forEach(function(o){ if(o.x.tpNF==='0') return; o.x.itens.forEach(function(it){ var k=o.d.pedido_id+'|'+String(it.sku||'').trim().toUpperCase(); nq[k]=(nq[k]||0)+it.qtd; }); });
+    parsed.forEach(function(o){ var p=pedBy[o.d.pedido_id]; if(!p||o.x.tpNF==='0') return; comXml[p.id]=1;
+      var exp=WMS_MF_EXP.indexOf(String(p.status||''))>=0;
+      o.x.itens.forEach(function(it){ var k=p.id+'|'+String(it.sku||'').trim().toUpperCase(), dif=(pq[k]||0)!==(nq[k]||0);
+        add({data:_mfLoc(o.x.dhEmi)||_mfLoc(p.created_at),tipo:'S',mov:exp?'Saída':'Saída · NF emitida, não expedida',nf:o.x.nNF||o.d.numero||'',item:it.item,ref:'Pedido '+(p.numero_pedido||''),os:p.numero_curto||'',quem:p.destinatario_nome||'',lote:it.lote||'',st:p.status||'',emb:exp?_mfLoc(p.embarcado_em||p.updated_at):'',ent:0,sai:it.qtd,sku:it.sku,desc:it.desc,naoExp:!exp,obs:dif?('pedido tem '+_mfN(pq[k]||0)):''}); }); });
+    // pedido expedido sem XML: entra pelos itens do pedido
+    var ligBy={}; lig.forEach(function(n){ if(!ligBy[n.pedido_id]) ligBy[n.pedido_id]=n; });
+    peds.forEach(function(p){ if(comXml[p.id]||WMS_MF_EXP.indexOf(String(p.status||''))<0) return; var n=ligBy[p.id]||{};
+      pit.filter(function(i){ return i.pedido_id===p.id&&String(i.status||'')!=='cancelado'; }).forEach(function(i){
+        add({data:n.emissao?_mfLoc(n.emissao):_mfLoc(p.embarcado_em||p.updated_at),tipo:'S',mov:'Saída',nf:n.numero||'',item:'',ref:'Pedido '+(p.numero_pedido||''),os:p.numero_curto||'',quem:p.destinatario_nome||'',lote:i.lote||'',st:p.status||'',emb:_mfLoc(p.embarcado_em||p.updated_at),ent:0,sai:Number(i.quantidade)||0,sku:i.sku,desc:i.descricao,obs:'sem XML no VERUS (itens do pedido)'}); }); });
+    movs=movs.filter(function(m){ return m.data&&m.data<=fimTs; });
+    movs.sort(function(a,b){ return a.data<b.data?-1:a.data>b.data?1:(a.tipo!==b.tipo?(a.tipo==='E'?-1:1):(String(a.nf).localeCompare(String(b.nf),undefined,{numeric:true})||(parseInt(a.item,10)||0)-(parseInt(b.item,10)||0))); });
+    // por produto
+    var q=_mf.prod.toUpperCase(), agg={}, ord=[];
+    var keys={}; movs.forEach(function(m){ keys[m.k]=1; }); Object.keys(est).forEach(function(k){ if(est[k]) keys[k]=1; });
+    Object.keys(keys).forEach(function(k){ if(q&&k.indexOf(q)<0&&String(desc[k]||'').toUpperCase().indexOf(q)<0) return; agg[k]={sku:k,desc:desc[k]||'',ab:0,ent:0,sai:0,naoExp:0,est:est[k]||0,linhas:[],nlin:0}; ord.push(k); });
+    movs.forEach(function(m){ var a=agg[m.k]; if(!a) return; var d=m.data.slice(0,10);
+      if(m.naoExp) a.naoExp+=m.sai;
+      if(d<ini){ a.ab+=m.ent-m.sai; return; }
+      a.ent+=m.ent; a.sai+=m.sai; a.linhas.push(m); });
+    ord.forEach(function(k){ var a=agg[k], s=a.ab; a.linhas.forEach(function(m){ s+=m.ent-m.sai; m.saldo=s; }); a.fin=s; a.dif=a.fin+a.naoExp-a.est; a.alerta=a.linhas.some(function(m){ return !!m.obs; }); });
+    ord=ord.filter(function(k){ var a=agg[k]; return a.linhas.length||a.ab||a.est; }).sort(function(a,b){ return a.localeCompare(b,undefined,{numeric:true}); });
+    var depNome=((clientes||[]).find(function(c){return c.id===dep;})||{}).nome||'';
+    _mf.res={agg:agg,ord:ord,ini:ini,fim:fim,dep:depNome,hoje:fim>=ecomRelFmtISO(new Date()),nNf:parsed.length,nPed:peds.length,semXml:peds.filter(function(p){ return !comXml[p.id]&&WMS_MF_EXP.indexOf(String(p.status||''))>=0; }).length};
+    wmsMfRender();
+  }catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red-text)">Erro: '+esc(e.message||String(e))+'</div>'; }
+}
+function wmsMfVerSku(k){ _mf.sku=k; _mf.tipo='analitico'; var t=ge('mf-tipo'); if(t) t.value='analitico'; wmsMfRender(); var r=ge('mf-res'); if(r) r.scrollIntoView({behavior:'smooth',block:'start'}); }
+function wmsMfVoltarResumo(){ _mf.sku=''; _mf.tipo='sintetico'; var t=ge('mf-tipo'); if(t) t.value='sintetico'; wmsMfRender(); }
+function wmsMfRender(){ var el=ge('mf-res'), d=_mf.res; if(!el||!d) return;
+  if(!d.ord.length){ el.innerHTML='<div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Nenhuma movimentação para o filtro escolhido.</div>'; return; }
+  var th=function(t,r){ return '<th style="padding:7px 8px;'+(r?'text-align:right;':'')+'white-space:nowrap">'+t+'</th>'; }, td=function(v,r,ex){ return '<td style="padding:5px 8px;'+(r?'text-align:right;':'')+(ex||'')+'">'+v+'</td>'; };
+  var tabela=function(head,body,foot,minw){ return '<div style="overflow:auto;border:1px solid var(--border);border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:'+(minw||700)+'px"><thead><tr style="background:var(--bg2);text-align:left">'+head+'</tr></thead><tbody>'+body+'</tbody>'+(foot?'<tfoot>'+foot+'</tfoot>':'')+'</table></div>'; };
+  var body='', tot={ab:0,ent:0,sai:0,fin:0,naoExp:0,est:0,dif:0};
+  if(_mf.tipo==='sintetico'&&!_mf.sku){
+    var rows=d.ord.map(function(k){ var a=d.agg[k]; ['ab','ent','sai','fin','naoExp','est','dif'].forEach(function(f){ tot[f]+=a[f]; });
+      var difOk=Math.abs(a.dif)<0.0005;
+      return '<tr style="border-top:1px solid var(--border);cursor:pointer" onclick="wmsMfVerSku(\''+esc(k).replace(/'/g,"\\'")+'\')" title="Ver linha a linha">'
+        +td('<b style="font-family:monospace">'+esc(a.sku)+'</b> '+esc(a.desc)+(a.alerta?' <span title="NF com quantidade diferente do pedido ou pedido sem XML" style="color:var(--amber-text)">⚠</span>':''))
+        +td(_mfN(a.ab),1)+td(_mfN(a.ent),1)+td(_mfN(a.sai),1)+td('<b>'+_mfN(a.fin)+'</b>',1)
+        +(d.hoje?td(a.naoExp?_mfN(a.naoExp):'·',1)+td(_mfN(a.est),1)+td(difOk?'<span style="color:var(--green-text)">0</span>':'<b style="color:var(--red-text)">'+_mfN(a.dif)+'</b>',1):'')+'</tr>'; }).join('');
+    var head=th('SKU · Produto')+th('Saldo de abertura',1)+th('Entradas',1)+th('Saídas (NF)',1)+th('Saldo fiscal final',1)+(d.hoje?th('NF emitida, não expedida',1)+th('Estoque nas caixas hoje',1)+th('Diferença',1):'');
+    var foot='<tr style="border-top:2px solid var(--accent);font-weight:800">'+td('TOTAL')+td(_mfN(tot.ab),1)+td(_mfN(tot.ent),1)+td(_mfN(tot.sai),1)+td(_mfN(tot.fin),1)+(d.hoje?td(_mfN(tot.naoExp),1)+td(_mfN(tot.est),1)+td(_mfN(tot.dif),1):'')+'</tr>';
+    body=tabela(head,rows,foot,760)
+      +(d.hoje?'<div style="font-size:11.5px;color:var(--text3);margin-top:-6px;line-height:1.45">Diferença = saldo fiscal final + NF emitida e ainda não expedida − estoque nas caixas. Zero quer dizer que o VERUS fecha com as notas. Clique no produto para ver linha a linha.</div>':'<div style="font-size:11.5px;color:var(--text3);margin-top:-6px">Estoque nas caixas e diferença só aparecem quando a data final é hoje. Clique no produto para ver linha a linha.</div>');
+  } else {
+    var lista=_mf.sku?[_mf.sku]:d.ord;
+    body=(_mf.sku?'<div style="margin-bottom:8px"><button class="btn btn-sm" onclick="wmsMfVoltarResumo()">&larr; Todos os produtos</button></div>':'')
+      +lista.map(function(k){ var a=d.agg[k]; if(!a) return '';
+        var head=th('Data')+th('Movimento')+th('NF')+th('Item')+th('Referência')+th('OS')+th('Remetente / Destinatário')+th('Lote')+th('Status')+th('Expedido em')+th('Entrada',1)+th('Saída',1)+th('Saldo fiscal',1)+th('Obs.');
+        var rows='<tr style="background:var(--bg2);font-weight:700">'+td(_mfDt(d.ini))+td('Saldo de abertura')+td('')+td('')+td('')+td('')+td('')+td('')+td('')+td('')+td('',1)+td('',1)+td(_mfN(a.ab),1)+td('')+'</tr>'
+          +a.linhas.map(function(m){ var bg=m.naoExp?'background:var(--amber-bg);':'';
+            return '<tr style="border-top:1px solid var(--border);'+bg+'">'+td(_mfDt(m.data),0,'white-space:nowrap')+td(esc(m.mov))+td('<b>'+esc(m.nf||'—')+'</b>')+td(esc(m.item))+td(esc(m.ref),0,'white-space:nowrap')+td(esc(m.os))+td(esc(m.quem))+td(esc(m.lote))+td(esc(m.st))+td(_mfDt(m.emb),0,'white-space:nowrap')
+              +td(m.ent?_mfN(m.ent):'',1)+td(m.sai?_mfN(m.sai):'',1)+td(_mfN(m.saldo),1)+td(m.obs?'<span style="color:var(--amber-text)">'+esc(m.obs)+'</span>':'')+'</tr>'; }).join('');
+        var foot='<tr style="border-top:2px solid var(--accent);font-weight:800">'+td('')+td('Saldo final')+td('')+td('')+td('')+td('')+td('')+td('')+td('')+td('')+td(_mfN(a.ent),1)+td(_mfN(a.sai),1)+td(_mfN(a.fin),1)+td('')+'</tr>'
+          +(d.hoje?'<tr>'+td('')+td('<span style="color:var(--text3)">Estoque nas caixas hoje · NF não expedida · diferença</span>','',)+'<td colspan="12" style="padding:5px 8px;color:var(--text3)">'+_mfN(a.est)+' · '+_mfN(a.naoExp)+' · <b style="color:'+(Math.abs(a.dif)<0.0005?'var(--green-text)':'var(--red-text)')+'">'+_mfN(a.dif)+'</b></td></tr>':'');
+        return '<div style="font-weight:700;margin:6px 0"><span style="font-family:monospace">'+esc(a.sku)+'</span> · '+esc(a.desc)+'</div>'+tabela(head,rows,foot,1150); }).join('');
+  }
+  el.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span style="font-size:12px;color:var(--text3);margin-right:auto">'+esc(d.dep)+' · '+_mfDt(d.ini)+' a '+_mfDt(d.fim)+' · '+d.ord.length+' produto(s) · '+d.nNf+' NF de saída lidas'+(d.semXml?' · <span style="color:var(--amber-text)">'+d.semXml+' pedido(s) expedido(s) sem XML (entram pelos itens do pedido)</span>':'')+'</span><button class="btn btn-sm" onclick="wmsMfExcel()">&#8595; Excel (uma aba por produto)</button></div>'+body;
+}
+async function wmsMfExcel(){ var d=_mf.res; if(!d) return;
+  try{ var XLSX=await import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs'), wb=XLSX.utils.book_new(), usados={};
+    var dd=function(iso){ return iso?_mfDt(iso):''; };
+    var res=[['Kardex · movimentação fiscal por item · '+d.dep+' · '+dd(d.ini)+' a '+dd(d.fim)],[],['SKU','Produto','Saldo de abertura','Entradas','Saídas (NF)','Saldo fiscal final'].concat(d.hoje?['NF emitida, não expedida','Estoque nas caixas hoje','Diferença']:[])];
+    d.ord.forEach(function(k){ var a=d.agg[k]; res.push([a.sku,a.desc,a.ab,a.ent,a.sai,a.fin].concat(d.hoje?[a.naoExp,a.est,a.dif]:[])); });
+    if(d.hoje){ res.push([]); res.push(['Diferença = saldo fiscal final + NF emitida e ainda não expedida − estoque nas caixas. O saldo fiscal baixa na emissão da NF; o estoque físico do VERUS baixa na expedição.']); }
+    var ws=XLSX.utils.aoa_to_sheet(res); ws['!cols']=[{wch:14},{wch:40},{wch:12},{wch:12},{wch:12},{wch:14},{wch:14},{wch:14},{wch:12}]; XLSX.utils.book_append_sheet(wb,ws,'Resumo');
+    var cab=['Data','Movimento','NF','Item NF','Referência','OS','Remetente / Destinatário','Lote','Status do pedido','Expedido em','Entrada','Saída','Saldo fiscal','Obs.'];
+    var todas=[['SKU','Produto'].concat(cab)];
+    d.ord.forEach(function(k){ var a=d.agg[k];
+      var aoa=[[a.sku+' · '+a.desc],[],cab,[dd(d.ini),'Saldo de abertura','','','','','','','','','','',a.ab,'']];
+      a.linhas.forEach(function(m){ var r=[dd(m.data),m.mov,m.nf,m.item,m.ref,m.os,m.quem,m.lote,m.st,dd(m.emb),m.ent||'',m.sai||'',m.saldo,m.obs||'']; aoa.push(r); todas.push([a.sku,a.desc].concat(r)); });
+      aoa.push(['','Saldo final','','','','','','','','',a.ent,a.sai,a.fin,'']);
+      if(d.hoje){ aoa.push(['','Estoque nas caixas hoje','','','','','','','','','','',a.est,'']); aoa.push(['','NF emitida, não expedida','','','','','','','','','','',a.naoExp,'']); aoa.push(['','Diferença','','','','','','','','','','',a.dif,'']); }
+      var nm=String(a.sku).replace(/[\[\]:*?\/\\]/g,'_').slice(0,31)||'SKU', n2=nm, i=2; while(usados[n2.toUpperCase()]){ n2=nm.slice(0,28)+'_'+(i++); } usados[n2.toUpperCase()]=1;
+      var s=XLSX.utils.aoa_to_sheet(aoa); s['!cols']=[{wch:16},{wch:30},{wch:10},{wch:7},{wch:16},{wch:9},{wch:38},{wch:12},{wch:13},{wch:16},{wch:9},{wch:9},{wch:12},{wch:28}]; XLSX.utils.book_append_sheet(wb,s,n2); });
+    var sm=XLSX.utils.aoa_to_sheet(todas); sm['!cols']=[{wch:12},{wch:30},{wch:16},{wch:28},{wch:10},{wch:7},{wch:16},{wch:9},{wch:36},{wch:12},{wch:13},{wch:16},{wch:9},{wch:9},{wch:12},{wch:28}]; XLSX.utils.book_append_sheet(wb,sm,'Movimentos');
+    XLSX.writeFile(wb,'kardex_'+(d.dep||'wms').replace(/[^A-Za-z0-9]+/g,'_').slice(0,20)+'_'+d.ini+'_'+d.fim+'.xlsx');
+  }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
 // ═══ v1.0.1434 · OBJETOS POSTADOS NOS CORREIOS — lista por romaneio no formato da lista de pré-postagem dos Correios ═══
 //  Fonte: pedidos do romaneio + etiqueta (código do objeto e serviço) + XML da NF (número e peso "1CX-0,254" das informações complementares).
 //  Sem logotipo dos Correios e com a MK LOG como emissora: é um comprovante do operador, não um documento emitido pelos Correios.
@@ -50153,6 +50309,7 @@ function rWmsRelatorios(){
   if(wmsRelView==='filas-intg') return wmsFilasIntgView();   // v1.0.1216
   if(wmsRelView==='litragem') return wmsLitView();   // v1.0.1245
   if(wmsRelView==='saidas') return wmsSaiView();   // v1.0.1327
+  if(wmsRelView==='mov-fiscal') return wmsMfView();   // v1.0.1479
   if(wmsRelView==='fat-prev') return wmsFatPrevView();   // v1.0.1321
   if(wmsRelView==='track-rg') return wmsTrkView();   // v1.0.1395
   if(wmsRelView==='correios') return wmsCorView();   // v1.0.1434
@@ -50174,6 +50331,11 @@ function rWmsRelatorios(){
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">📤</div>'
         +'<div style="font-weight:700;font-size:15px">Saída por item</div>'
         +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Quantidade por produto e data, sintético ou por pedido, pelos pedidos importados ou embarcados. Filtro por depositante e OS.</div>'
+        +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
+      +'<div onclick="wmsRelAbrir(\'mov-fiscal\');setTimeout(wmsMfInit,30)" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
+        +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">🧾</div>'
+        +'<div style="font-weight:700;font-size:15px">Kardex</div>'
+        +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Movimentação fiscal por item: saldo de abertura, entradas e saídas por produto, linha a linha por NF (do XML), com o saldo e a conferência com o estoque das caixas. Excel com uma aba por produto.</div>'
         +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
       +'<div onclick="wmsRelAbrir(\'litragem\');setTimeout(wmsLitCarregar,30)" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M12 2.7C12 2.7 5 10 5 15a7 7 0 0 0 14 0c0-5-7-12.3-7-12.3z"/></svg></div>'
