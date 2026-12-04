@@ -3195,7 +3195,7 @@ var qrcode = function() {
    Tema claro do VERUS. Home estilo internet banking.
    Sem SUPABASE_URL configurada, roda em MODO DEMONSTRAÇÃO (memória).
    ===================================================================== */
-const PORTAL_VERSION = 'v1.8.39';   // v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
+const PORTAL_VERSION = 'v1.8.40';   // v1.8.40: OS da MKLOG em Pedidos em andamento — coluna própria com filtro, busca da coluna Pedido acha pela OS e coluna OS no Exportar; só aparece quando a OS difere do nº do pedido (CH-0120, CASCO) · v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
 // (v1.8.35)   // v1.8.35: Biobalance — nota do SAP vale como faturado ("aguardando coleta · faturado"), agendamento pelo romaneio (em lote), DANFE/XML, rastreio e etiqueta dos Correios no quadro de pedidos   // v1.8.34: planilha de pedidos não diz mais "concluído" quando algum pedido falhou   // v1.8.33: aging do estoque em barras, com percentual do total e quantidade   // v1.8.32: NFs de cobertura viram submenu do Estoque; produto com cobertura pendente fica com a linha destacada
 // const PORTAL_VERSION_ANT = 'v1.8.31';   // v1.8.31: indicadores fecham no dia anterior; veículos retidos agora ficam em Agendamentos
 //   // v1.8.22: NF com diferença só de volumes fica laranja e aceita carta de correção (CC-e)
@@ -4947,10 +4947,13 @@ window.volCol = function(r,k){
   if(k==='vol') return r.volumes!=null?String(r.volumes):((r.situacao==='aguardando_saldo')?'—':'a calcular');
   if(k==='peso') return r.peso_kg?Number(r.peso_kg).toLocaleString('pt-BR')+' kg':'—';
   if(k==='nf') return r.nf?('NF '+r.nf):'sem NF';
+  if(k==='os') return r.os||'—';   // v1.8.40 (CH-0120)
   return ''; };
+// v1.8.40 (CH-0120): a coluna OS só aparece quando a OS da MKLOG difere do nº do pedido (na Biobalance são iguais)
+window.volTemOS = L => (L||[]).some(r => r.os && r.os !== (String(r.pedido||'').split(' · ')[0]||'').trim());
 window.volPasa = function(r){
   const F=state.volF||{};
-  for(const k of ['ped','dest','sit','vol','peso','nf']){ const f=F[k]; if(!f) continue; const v=volCol(r,k), txt=(k==='ped'?String(r.pedido||''):v).toLowerCase();
+  for(const k of ['ped','os','dest','sit','vol','peso','nf']){ const f=F[k]; if(!f) continue; const v=volCol(r,k), txt=(k==='ped'?String(r.pedido||'')+' '+(r.os||''):v).toLowerCase();   // v1.8.40: a busca de Pedido também acha pela OS
     if(f.q && txt.indexOf(f.q.toLowerCase())<0) return false; if(f.sel && !f.sel.has(v)) return false; }
   if(r.situacao==='carregado' && !(F.sit&&F.sit.sel&&F.sit.sel.has('carregado'))) return false;   // carregados só aparecem se marcados na coluna Situação
   return true; };
@@ -5172,10 +5175,11 @@ window.renderVolFat = function(){
   const box = $('volFat'); if(!box) return;
   const L = (state.volFat || []).concat(state.verCarregados ? (state.volSaidos||[]) : []); state._vfAll = L; if(!L.length){ box.classList.add('hide'); return; }
   box.classList.remove('hide');
+  const _temOS = volTemOS(L);   // v1.8.40
   const n = v => Number(v||0).toLocaleString('pt-BR');
   box.innerHTML = `<div style="border:1px solid var(--border,#e5e5e5);border-radius:12px;overflow:hidden">
     <div style="padding:10px 14px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Pedidos em andamento <span class="hint" style="font-weight:400">volumes pelas reservas atuais da MKLOG · caixas fechadas + 1 caixa por produto com sobra</span><button class="btn btn-ghost" style="width:auto;padding:3px 10px;font-size:12.5px;font-weight:500" title="Baixa a planilha (CSV, abre no Excel) com os pedidos desta lista, respeitando os filtros" onclick="volExportar()">⬇ Exportar</button><span style="margin-left:auto;font-size:12.5px;font-weight:500;color:#64748b">${L.filter(volPasa).length} pedido(s)${Object.keys(state.volF||{}).length?` · <a href="#" onclick="event.preventDefault();volFiltLimpar()">limpar filtros</a>`:''}</span></div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr>${podeVer('agd')?'<th style="width:28px"></th>':''}<th>Pedido${volFiltBtn('ped')}</th><th>Destinatário${volFiltBtn('dest')}</th><th>Carregado em</th><th>Situação${volFiltBtn('sit')}</th><th class="num">Volumes${volFiltBtn('vol')}</th><th class="num">Peso${volFiltBtn('peso')}</th><th>Nota fiscal${volFiltBtn('nf')}</th><th></th></tr></thead><tbody>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr>${podeVer('agd')?'<th style="width:28px"></th>':''}<th>Pedido${volFiltBtn('ped')}</th>${_temOS?`<th>OS${volFiltBtn('os')}</th>`:''}<th>Destinatário${volFiltBtn('dest')}</th><th>Carregado em</th><th>Situação${volFiltBtn('sit')}</th><th class="num">Volumes${volFiltBtn('vol')}</th><th class="num">Peso${volFiltBtn('peso')}</th><th>Nota fiscal${volFiltBtn('nf')}</th><th></th></tr></thead><tbody>
     ${L.map((r,i)=>{ if(!volPasa(r)) return ''; const sit=r.situacao||'aguardando_separacao', SIT={carregado:['carregado','#e5e7eb','#374151'],em_separacao:['em separação','#dbeafe','#1e40af'],separado:['separado','#dcfce7','#166534'],conferido:['conferido','#d1fae5','#065f46'],aguardando_coleta:['aguardando coleta · faturado','#fef3c7','#92400e'],em_romaneio:['em carregamento','#ede9fe','#5b21b6'],aguardando_saldo:['aguardando saldo','#fee2e2','#991b1b'],aguardando_separacao:['aguardando separação','#f1f5f9','#475569']}[sit]||[sit,'#f1f5f9','#475569'];
       const semSaldo = sit==='aguardando_saldo', semLista = sit==='aguardando_separacao';
       const foraMult = semSaldo && /não fecha pacote/.test(r.faltas||'');   // v1.8.13
@@ -5208,13 +5212,13 @@ window.renderVolFat = function(){
       else nf = `<button class="btn btn-ghost" style="width:auto;padding:4px 10px" onclick="nfEscolher('${r.id}')">Enviar NF</button> <label style="font-size:11.5px;color:#475569;white-space:nowrap;cursor:pointer;margin-left:6px" title="Marque vários pedidos para enviar UMA nota para todos"><input type="checkbox" ${_nfSel.has(r.id)?'checked':''} onchange="nfSelToggle('${r.id}',this.checked)" style="vertical-align:-2px"> uma nota para vários</label>`;
       const apto=r.nf&&(r.nf_status!=='divergente'||r._nfOk)&&['conferido','aguardando_coleta','separado','em_separacao'].includes(sit);
       r._apto=!!apto;   // v1.8.23
-      return `<tr>${podeVer('agd')?`<td>${apto?`<input type="checkbox" ${_qSel.has(r.id)?'checked':''} onchange="qSelToggle('${r.id}',this.checked)" title="Marcar para agendar">`:''}</td>`:''}<td>${esc(ped1)}<div class="hint" style="font-size:11.5px">${esc(ped2?ped2+' · ':'')}${dt}</div></td><td>${esc(r.destinatario||'—')}</td>
+      return `<tr>${podeVer('agd')?`<td>${apto?`<input type="checkbox" ${_qSel.has(r.id)?'checked':''} onchange="qSelToggle('${r.id}',this.checked)" title="Marcar para agendar">`:''}</td>`:''}<td>${esc(ped1)}<div class="hint" style="font-size:11.5px">${esc(ped2?ped2+' · ':'')}${dt}</div></td>${_temOS?`<td style="font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums">${r.os?esc(r.os):'<span class="hint">—</span>'}</td>`:''}<td>${esc(r.destinatario||'—')}</td>
       <td style="white-space:nowrap">${(()=>{ const d=(state.pedDatas||{})[r.id]; return d&&d.carregado_em ? new Date(d.carregado_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '<span class="hint">—</span>'; })()}</td>
       <td><span style="font-size:12px;padding:2px 9px;border-radius:99px;background:${foraMult?'#ffedd5':SIT[1]};color:${foraMult?'#9a3412':SIT[2]};white-space:nowrap">${foraMult?'itens fora do múltiplo':SIT[0]}</span>${semSaldo&&r.faltas?`<div class="hint" style="font-size:11.5px;margin-top:3px">${esc(r.faltas)}</div>`:''}${(()=>{ const rs=(state.rsvSol||{})[r.id]; if(!foraMult||!rs) return ''; if(rs.situacao==='pendente') return `<div style="font-size:11.5px;margin-top:4px;color:#1e40af"><b>⏳ Reserva manual aguardando aceite da MK Logística</b><div class="hint" style="font-size:11px">${esc(rs.motivo||'')}</div></div>`; if(rs.situacao==='recusada') return `<div style="font-size:11.5px;margin-top:4px;color:#b91c1c"><b>Reserva manual recusada</b><div class="hint" style="font-size:11px">${esc(rs.motivo||'')}</div></div>`; return ''; })()}</td>
       <td class="num">${r.volumes!=null?'<b>'+n(r.volumes)+'</b>':'<span class="hint">'+(semSaldo?'—':'a calcular')+'</span>'}</td><td class="num">${r.peso_kg?n(r.peso_kg)+' kg':'—'}</td>
       <td>${nf}</td>
       <td style="white-space:nowrap;text-align:right">${(r.volumes!=null&&!r.pendentes)?`<button class="btn btn-ghost" style="width:auto;padding:4px 10px" onclick="volFatDet(${i})">detalhe</button>`:''} <button class="btn btn-ghost" style="width:auto;padding:4px 10px" title="Ver pedido (espelho para imprimir)" onclick="pedEspelho('${r.id}')">📄 Ver pedido</button> <button class="btn btn-ghost" style="width:auto;padding:4px 10px" title="Rastreabilidade do pedido" onclick="rastAbrir(${i})">🔍</button>${(foraMult&&!(state.rsvSol||{})[r.id]?.situacao||foraMult&&(state.rsvSol||{})[r.id]?.situacao==='recusada')?` <button class="btn btn-ghost" style="width:auto;padding:4px 10px" title="Pedir à MK Logística que reserve o RG fora do padrão (ex.: saco aberto)" onclick="pedSolicitarReserva(${i})">🔑 Reserva manual</button>`:''}${(!r.nf&&(semLista||semSaldo))?` <button class="btn btn-ghost" style="width:auto;padding:4px 10px;color:#b91c1c" title="Excluir pedido (ainda não separado e sem nota)" onclick="pedExcluir(${i})">🗑</button>`:''}</td></tr>`; }).join('')}
-    ${L.some(volPasa)?'':'<tr><td colspan="10" style="text-align:center;padding:18px;color:#64748b">Nenhum pedido com esses filtros · <a href="#" onclick="event.preventDefault();volFiltLimpar()">limpar filtros</a></td></tr>'}
+    ${L.some(volPasa)?'':'<tr><td colspan="11" style="text-align:center;padding:18px;color:#64748b">Nenhum pedido com esses filtros · <a href="#" onclick="event.preventDefault();volFiltLimpar()">limpar filtros</a></td></tr>'}
     </tbody></table></div><div id="nfSelBar">${nfSelBarHtml()}</div><div id="qSelBar">${qSelBarHtml()}</div></div>`;   // v1.8.9 · v1.8.23
 };
 // v1.8.39 (CH-0116): exporta a lista "Pedidos em andamento" (com os filtros da tela e os carregados, se estiverem à mostra) em CSV para o Excel
@@ -5224,10 +5228,11 @@ window.volExportar = function(){
   const SIT = {carregado:'carregado',em_separacao:'em separação',separado:'separado',conferido:'conferido',aguardando_coleta:'aguardando coleta · faturado',em_romaneio:'em carregamento',aguardando_saldo:'aguardando saldo',aguardando_separacao:'aguardando separação'};
   const q = v => '"'+String(v==null?'':v).replace(/"/g,'""')+'"', n = v => (v==null||v==='') ? '' : String(v).replace('.',',');
   const dh = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
-  const cab = ['Pedido','Referência','Criado em','Destinatário','Carregado em','Situação','Volumes','Peso (kg)','Nota fiscal','Situação da nota','Rastreio','Romaneio'];
+  const _temOS = volTemOS(state._vfAll);   // v1.8.40 (CH-0120)
+  const cab = ['Pedido'].concat(_temOS?['OS']:[],['Referência','Criado em','Destinatário','Carregado em','Situação','Volumes','Peso (kg)','Nota fiscal','Situação da nota','Rastreio','Romaneio']);
   const lin = L.map(r=>{ const partes = String(r.pedido||'').split(' · '), p1 = partes.shift(), p2 = partes.join(' · '), d = (state.pedDatas||{})[r.id]||{};
     const nfSt = !r.nf ? '' : (r.nf_status==='divergente' ? 'divergente' : (r.tem_xml ? 'autorizada' : 'ligada'));
-    return [q(p1),q(p2),q(dh(r.criado_em)),q(r.destinatario||''),q(dh(d.carregado_em)),q(SIT[r.situacao||'aguardando_separacao']||r.situacao||''),n(r.volumes),n(r.peso_kg),q(r.nf||''),q(nfSt),q(r.rastreio||''),q(r.romaneio||'')].join(';'); });
+    return [q(p1)].concat(_temOS?[q(r.os||'')]:[],[q(p2),q(dh(r.criado_em)),q(r.destinatario||''),q(dh(d.carregado_em)),q(SIT[r.situacao||'aguardando_separacao']||r.situacao||''),n(r.volumes),n(r.peso_kg),q(r.nf||''),q(nfSt),q(r.rastreio||''),q(r.romaneio||'')]).join(';'); });
   const csv = [cab.map(q).join(';')].concat(lin).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
   a.download = 'pedidos_'+String(state.depositante||'cliente').replace(/\W+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv'; document.body.appendChild(a); a.click(); a.remove();
