@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1482 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1483 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1482';
+const APP_VERSION='v1.0.1483';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -42080,6 +42080,8 @@ function wmsGerarListasModal(){
 var _osAutoRodando=false;
 // v1.0.1325: o pedido do portal chega já EMPENHADO (não só 'importado'): entra qualquer pedido ainda sem lista e fora destas situações
 var WMS_OS_AUTO_FORA=['aguardando_aprovacao','ajustado','ajuste_recusado','em_separacao','separado','conferido','em_conferencia','em_romaneio','expedido','embarcado','carregado','faturado','concluido','cancelado','excluido','aguardando_saldo'];
+// v1.0.1483: tipo da lista da OS automática por depositante (clientes.parametros.os_auto_tipo = pedido_a_pedido | pedido_frentes); padrão: pedido a pedido
+function wmsOsAutoTipo(cliId){ var c=(clientes||[]).find(function(x){return x.id===cliId;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr.os_auto_tipo==='pedido_frentes'?'pedido_frentes':'pedido_a_pedido'; }
 function wmsOsAutoClientes(){ return (clientes||[]).filter(function(c){ var pr=c.parametros||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr.os_automatica===true; }).map(function(c){return c.id;}); }
 async function wmsOsAutoTick(manual){
   // v1.0.1326: busca os candidatos NO BANCO (o pedido que chega pelo portal ainda não está na memória da tela),
@@ -42105,7 +42107,8 @@ async function wmsOsAutoTick(manual){
       try{ ok=await dbRpc('wms_os_auto_claim',{p_pedido:p.id}); }catch(_c){ ok=false; console.warn('[OS auto] trava',_c); }
       if(ok!==true) continue;
       window._osAutoErro=null;
-      var r=null; try{ r=await wmsGerarListas('pedido_a_pedido',{auto:true,ids:[p.id]}); }catch(eG){ console.warn('[OS auto]',p.numero_curto,eG); window._osAutoErro=eG&&eG.message||String(eG); }
+      var _tp=wmsOsAutoTipo(p.cliente_id); if(_tp==='pedido_frentes' && !wmsPedidoItens.some(function(it){ return it.pedido_id===p.id && wmsEndDoItem(it); })) _tp='pedido_a_pedido';   // v1.0.1483: 2 frentes só com endereço de origem nos itens
+      var r=null; try{ r=await wmsGerarListas(_tp,{auto:true,ids:[p.id]}); }catch(eG){ console.warn('[OS auto]',p.numero_curto,eG); window._osAutoErro=eG&&eG.message||String(eG); }
       if(r&&r.criadas&&r.criadas.length){ var l=(wmsListasSeparacao||[]).find(function(x){return x.id===r.criadas[0];}); showToast('OS automática: '+(l&&l.numero_lista||'lista')+' · pedido '+(p.numero_curto||p.numero_pedido||'')+' liberado para o coletor','green'); }
       else {
         var _mot=String((r&&r.pulados&&r.pulados[0])||window._osAutoErro||'lista não gerada');
@@ -48699,8 +48702,16 @@ async function wmsImpConferirExistentes(){
 }
 
 var wmsImpOsVerus=false;   // v1.0.1104: a OS é o número do VERUS (planilha da CASCO)
+var wmsImpMws=null;   // v1.0.1483: resumo da leitura do relatório de tarefas do MWS (prévia)
+// v1.0.1483: o depositante selecionado e as coligadas dele (clientes.parametros.fatura_coligadas) — chaves para casar com "Desc. Depositante" do MWS
+function wmsImpMwsChaves(cliId){
+  var tok=function(n){ return String(n||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').trim().split(/\s+/)[0]||''; };
+  var c=(clientes||[]).find(function(x){return x.id===cliId;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } }
+  var ids=[cliId].concat(Array.isArray(pr.fatura_coligadas)?pr.fatura_coligadas:[]);
+  return ids.map(function(id){ var x=(clientes||[]).find(function(y){return y.id===id;}); return x?tok(x.nome):''; }).filter(Boolean);
+}
 async function wmsImpProcessar(input){
-  wmsImpOsVerus=false;
+  wmsImpOsVerus=false; wmsImpMws=null;
   const file=input.files[0]; if(!file)return;
   const prev=ge('wms-imp-preview');
   prev.innerHTML='<div style="padding:16px;color:var(--text2)"><span class="spin"></span> Lendo planilha...</div>';
@@ -48773,6 +48784,29 @@ async function wmsImpProcessar(input){
     const v2=cEnd>=0;
     const ix=(c,d)=>c>=0?c:d;
     const dados=[];
+    // v1.0.1483: RELATÓRIO DE TAREFAS DO MWS, do jeito que sai do sistema (tem "Num. Tarefa" e "Onda/Massivo"):
+    //   o VERUS faz o tratamento que a planilha "Base" fazia — só separação, só o depositante (e coligadas), sem canceladas,
+    //   soma por pedido × produto × endereço de origem × onda; a onda é o número da OS.
+    const cTar=col('num. tarefa','num tarefa'), cOnda=col('onda/massivo','onda'), cTipoT=col('tipo transacao'), cDepos=col('desc. depositante'), cSt=col('status');
+    if(v2 && cTar>=0 && cOnda>=0 && cDoc>=0){
+      const chaves=wmsImpMwsChaves(wmsImpCliente), agg={}, res={tarefas:0,ignDep:0,ignCanc:0,ignTipo:0,linhas:0};
+      for(let i=hi+1;i<raw.length;i++){
+        const r=raw[i]; const doc=String(r[cDoc]||'').trim(), sku=String(r[cSku]||'').trim(); if(!doc||!sku) continue;
+        res.tarefas++;
+        if(cTipoT>=0 && norm(r[cTipoT]) && norm(r[cTipoT])!=='separacao'){ res.ignTipo++; continue; }
+        if(cSt>=0 && /cancel/.test(norm(r[cSt]))){ res.ignCanc++; continue; }
+        if(cDepos>=0 && chaves.length){ const dp=norm(r[cDepos]).replace(/[^a-z0-9 ]/g,' ').trim().split(/\s+/)[0]||''; if(dp && chaves.indexOf(dp)<0){ res.ignDep++; continue; } }
+        const end=String(r[cEnd]||'').trim(), onda=String(r[cOnda]==null?'':r[cOnda]).trim(), k=doc+'|'+sku+'|'+end+'|'+onda;
+        const q=parseFloat(String(r[cQtd]==null?'0':r[cQtd]).replace(',','.'))||0;
+        if(!agg[k]) agg[k]={documento:doc,sku,descricao:String(r[cDesc]||'').trim(),qtd:0,um:String(r[cUm]||'').trim(),endereco:end,os:onda};
+        agg[k].qtd=+(agg[k].qtd+q).toFixed(4);
+      }
+      Object.keys(agg).forEach(k=>{ const d=agg[k]; if(!(d.qtd>0)) return; d.end=wmsEndParse(d.endereco); d.frente=wmsFrenteDe(d.end); dados.push(d); });
+      res.linhas=dados.length; res.os=new Set(dados.map(d=>d.os).filter(Boolean)).size;
+      wmsImpMws=res; wmsImpDados=dados; wmsImpFormato='v2'; res.de=dados;
+      if(!dados.length){ prev.innerHTML='<div style="padding:16px;color:var(--amber-text)">Relatório do MWS lido ('+res.tarefas+' tarefas), mas nenhuma tarefa de separação deste depositante. Confira o depositante selecionado.</div>'; input.value=''; return; }
+      wmsImpRenderPreview(); input.value=''; return;
+    }
     for(let i=hi+1;i<raw.length;i++){
       const r=raw[i];
       const doc=String(r[ix(cDoc,0)]||'').trim();
@@ -48835,6 +48869,10 @@ function wmsImpRenderPreview(){
       <div style="background:var(--bg2);border-radius:8px;padding:12px"><div style="font-size:22px;font-weight:800">${dados.length}</div><div style="font-size:11px;color:var(--text3)">Itens</div></div>
       <div style="background:var(--bg2);border-radius:8px;padding:12px"><div style="font-size:22px;font-weight:800;color:${naoEnc.length?'var(--amber-text)':'var(--green-text)'}">${naoEnc.length}</div><div style="font-size:11px;color:var(--text3)">SKUs não encontrados</div></div>
     </div>
+    ${(wmsImpMws&&wmsImpMws.de===dados)?`<div style="border:1.5px solid #185FA5;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:13px;font-weight:700;color:#185FA5">Relatório de tarefas do MWS reconhecido</div>
+        <div style="font-size:12.5px;margin-top:3px">${wmsImpMws.tarefas} tarefas lidas → <b>${wmsImpMws.linhas} linhas</b> agrupadas por pedido, produto, endereço e onda · <b>${wmsImpMws.os}</b> OS (ondas)</div>
+        ${(wmsImpMws.ignDep||wmsImpMws.ignCanc||wmsImpMws.ignTipo)?`<div style="font-size:11.5px;color:var(--text3);margin-top:3px">Ignoradas: ${[wmsImpMws.ignDep?wmsImpMws.ignDep+' de outros depositantes':'',wmsImpMws.ignCanc?wmsImpMws.ignCanc+' canceladas':'',wmsImpMws.ignTipo?wmsImpMws.ignTipo+' que não são separação':''].filter(Boolean).join(' · ')}</div>`:''}</div>`:''}
     ${wmsImpFormato==='v2'?(()=>{
       const nAlta=dados.filter(d=>d.frente==='alta').length, nBaixa=dados.filter(d=>d.frente==='baixa').length;
       const naoInt=[...new Set(dados.filter(d=>!(d.end&&d.end.ok)).map(d=>d.endereco||'(vazio)'))];
@@ -48847,6 +48885,7 @@ function wmsImpRenderPreview(){
     ${naoEnc.length?`<div style="font-size:12px;color:var(--text2);background:var(--bg2);padding:8px 12px;border-radius:8px;margin-bottom:10px">SKUs não cadastrados (itens serão importados como 'produto não encontrado'): ${naoEnc.slice(0,8).join(', ')}${naoEnc.length>8?` +${naoEnc.length-8}`:''}</div>`:''}
     ${wmsPendenciasMultiploHtml(pendMult,'Produtos sem unidades por caixa')}
     <button class="btn btn-p" ${exPronto?'':'disabled'} onclick="wmsImpSalvar()">${exPronto?('Importar '+nNovos+' pedido(s)'+(exCompl.length?' e completar '+exCompl.length:'')):'Conferindo…'}</button>
+    ${wmsOsAutoClientes().indexOf(wmsImpCliente)>=0?`<span style="font-size:12px;color:var(--green-text);margin-left:10px">⚡ As listas "${WMS_LISTA_TIPO[wmsOsAutoTipo(wmsImpCliente)]||'Pedido a pedido'}" saem sozinhas depois da importação</span>`:''}
   `;
 }
 
