@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1475 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1476 | Gerado: 2026-12-03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1475';
+const APP_VERSION='v1.0.1476';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -42726,6 +42726,9 @@ function invCxMontar(base){
   Object.keys(invCol.cxByEnd).forEach(function(e){ invCol.cxByEnd[e].forEach(function(x){ x.aberta = (invCol.cxPadrao[x.cod]||0)>0 && x.qtd < invCol.cxPadrao[x.cod]; }); });
   invCol.modoCaixa = Object.keys(invCol.cxByEnd).length>0;
 }
+// v1.0.1476 · INVENTÁRIO POR LISTA DE PRODUTOS (escopo 'produtos'): só os SKUs da base contam; caixa ou produto fora da lista é ignorado no coletor
+function invColSoLista(){ return !!(invCol && invCol.inv && invCol.inv.escopo==='produtos'); }
+function invColNaLista(cod){ var c=String(cod||'').trim().toUpperCase(); return (invCol.catalog||[]).some(function(x){ return String(x.cod||'').trim().toUpperCase()===c; }); }
 function invCxReset(){ invCol.cx={lidas:{},extras:[],pend:null,msg:''}; }
 function invCxMsg(tipo,txt){ invCol.cx.msg='<div style="border-radius:8px;padding:8px 10px;font-weight:600;font-size:13px;background:'+(tipo==='ok'?'var(--green-bg)':tipo==='aviso'?'var(--amber-bg)':'var(--red-bg)')+';color:'+(tipo==='ok'?'var(--green-text)':tipo==='aviso'?'var(--amber-text)':'var(--red-text)')+'">'+txt+'</div>';
   if(typeof wmsBeep==='function') wmsBeep(tipo==='erro'); }
@@ -42814,6 +42817,9 @@ async function invCxProcurarWms(cands, s){
     }
   }catch(e){ pal=null; }
   if(!pal||!cont.length){ invCxMsg('erro','Etiqueta '+s+' não encontrada no WMS'+(pal?' (caixa sem saldo)':'')+'. Separe a caixa e conte-a em "Contar por produto".'); invCxRefresh(); return; }
+  if(invColSoLista()){ var _fora=cont.filter(function(c){ return !invColNaLista(c.sku); });   // v1.0.1476: inventário por lista — produto fora da lista não entra nem é movido
+    cont=cont.filter(function(c){ return invColNaLista(c.sku); });
+    if(!cont.length){ invCxMsg('aviso','RG '+wmsRgFmt(pal.rg)+' · '+(_fora[0]&&_fora[0].sku||'')+' não faz parte deste inventário. Não conta — deixe a caixa onde está.'); invCxRefresh(); return; } }
   var key='wms|'+pal.id;
   if(cx.extras.some(function(e){ return e.key===key||(e.rg&&String(+e.rg)===String(pal.rg)); })){ invCxMsg('aviso','RG '+wmsRgFmt(pal.rg)+' já registrado aqui.'); invCxRefresh(); return; }
   var ant=cont[0].controles&&(cont[0].controles['RG anterior']||cont[0].controles.rg_anterior);
@@ -43045,7 +43051,7 @@ function invColProdCode(raw){
   var c=null; for(var k=0;k<invCol.catalog.length;k++)if(invCol.catalog[k].cod===cod){c=invCol.catalog[k];break;}
   invCol.prodAtual={cod:cod,desc:c?c.desc:(_r.desc||'')};
   var _selo=_viaEan?' <span style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;background:var(--blue-bg);color:var(--blue-text)">via EAN</span>':'';
-  info.innerHTML='<b style="color:'+(c?'var(--green-text)':'var(--amber-text)')+'">'+cod+'</b>'+_selo+' '+(c?String(c.desc).slice(0,40):(_r.desc?String(_r.desc).slice(0,40):'<span style="color:var(--amber-text)">não está na base — será gravado assim mesmo</span>'));
+  info.innerHTML='<b style="color:'+(c?'var(--green-text)':'var(--amber-text)')+'">'+cod+'</b>'+_selo+' '+(c?String(c.desc).slice(0,40):(invColSoLista()?'<span style="color:var(--red-text)">não faz parte deste inventário — não conte</span>':(_r.desc?String(_r.desc).slice(0,40):'<span style="color:var(--amber-text)">não está na base — será gravado assim mesmo</span>')));
 }
 function invColAdicionar(){
   var pi=ge('col-prod'), qi=ge('col-qtd'), msg=ge('col-msg2');
@@ -43053,6 +43059,7 @@ function invColAdicionar(){
   var qtd=qi?parseFloat(qi.value):NaN;
   if(!cod){if(msg)msg.innerHTML='<span style="color:var(--red-text)">Bipe o produto primeiro.</span>';if(pi)pi.focus();return;}
   if(isNaN(qtd)||qtd<0){if(msg)msg.innerHTML='<span style="color:var(--red-text)">Informe a quantidade.</span>';if(qi)qi.focus();return;}
+  if(invColSoLista() && !invColNaLista(cod)){ if(msg)msg.innerHTML='<span style="color:var(--red-text)">'+cod+' não faz parte deste inventário — não conte.</span>'; if(pi){pi.value='';pi.focus();} invCol.prodAtual=null; return; }   // v1.0.1476
   var desc=''; for(var k=0;k<invCol.catalog.length;k++)if(invCol.catalog[k].cod===cod){desc=invCol.catalog[k].desc;break;}
   // mesmo produto bipado de novo na mesma posição → soma
   var ex=null; for(var j=0;j<invCol.itens.length;j++)if(invCol.itens[j].cod===cod){ex=invCol.itens[j];break;}
@@ -43478,6 +43485,8 @@ async function invGerarFichasWms(){
     var base=rows.filter(function(r){ return set[r.endereco]; }).map(function(r){
       return {inventario_id:invSel,endereco:r.endereco,endereco_raw:r.endereco,cod_produto:r.cod_produto,desc_produto:r.desc_produto,
               referencia:r.referencia,qtde_saldo:r.qtde_saldo,qtde_empenhada:r.qtde_empenhada||0,unidade_medida:r.unidade_medida}; });
+    // v1.0.1473: endereço sem ficha não pode ter base — sobra de uma geração que falhou no meio é apagada antes (senão a base duplica)
+    for(var _di=0;_di<novos.length;_di+=80){ var _r=await sbFetch('DELETE','/rest/v1/inventario_base?inventario_id=eq.'+invSel+'&endereco=in.('+novos.slice(_di,_di+80).map(function(e){ return '"'+String(e).replace(/"/g,'')+'"'; }).join(',')+')',null,tok); if(_r&&_r.ok===false) throw new Error('não consegui limpar a base anterior'); }
     if(base.length) await invBulkInsert('inventario_base',base);
     var fichas=novos.map(function(e,j){ var a=agg[e];
       return {inventario_id:invSel,ficha_num:maxN+j+1,endereco:a.end,dep:a.dep,nivel:a.nivel,rua:a.rua,posicao:a.posicao,tem_estrutura:true,
