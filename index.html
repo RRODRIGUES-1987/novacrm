@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1483 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1484 | Gerado: 2026-12-04 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1483';
+const APP_VERSION='v1.0.1484';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -38464,6 +38464,58 @@ function wmsSepOndaCapa(listas,f){
   if(f.capa) out=out.filter(function(l){ return meta.get(l.id).est===f.capa; });
   return {lista:out,html:r.html};
 }
+// ═══════════════════════════════════════════════════════════════════
+//  v1.0.1484 · ONDA IGUAL À PE no WMS (clientes.parametros.onda_pe = true, a partir de parametros.onda_pe_desde)
+//  O banco (verus_onda_pe_tick, a cada 5 min) empenha e gera a lista de cada pedido logo que ele chega (a lista vai ao SAP, sai a nota e a
+//  pré-postagem), mas a lista fica FORA da separação até entrar numa onda. Nos horários da onda só entram pedidos com nota autorizada e
+//  etiqueta pronta (pedido com amostra que fecha na bancada entra sem nota). As ondas ficam em wms_ondas e são impressas aqui.
+// ═══════════════════════════════════════════════════════════════════
+var wmsOndasPe=[], _wmsOndasPeEm=0, _wmsOndasPeBusy=false;
+function wmsOndaPePar(cid){ var c=(clientes||[]).find(function(x){return x.id===cid;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr||{}; }
+function wmsOndaPeCli(cid){ return wmsOndaPePar(cid).onda_pe===true; }
+function wmsOndaPeTemAlgum(){ return (clientes||[]).some(function(c){ return wmsOndaPeCli(c.id); }); }
+function wmsOndaPeCarregar(forcar){
+  if(_wmsOndasPeBusy||(!forcar&&Date.now()-_wmsOndasPeEm<60000)) return;
+  _wmsOndasPeBusy=true;
+  dbSelect('wms_ondas','company_id=eq.'+company.id+'&criada_em=gte.'+new Date(Date.now()-3*86400000).toISOString()+'&order=criada_em.desc&limit=60')
+    .then(function(r){ wmsOndasPe=Array.isArray(r)?r:[]; _wmsOndasPeEm=Date.now(); })
+    .catch(function(){ _wmsOndasPeEm=Date.now(); })
+    .then(function(){ _wmsOndasPeBusy=false; if(String(typeof curPage!=='undefined'?curPage:'').indexOf('wms')===0&&ge('wms-sep-list')) render(); });
+}
+function wmsOndaPeEscondidas(listas){
+  if(!wmsOndaPeTemAlgum()) return {visiveis:listas,n:0};
+  if(Date.now()-_wmsOndasPeEm>60000) wmsOndaPeCarregar(false);
+  var lib={}; (wmsOndasPe||[]).forEach(function(o){ (o.listas||[]).forEach(function(id){ lib[id]=1; }); });
+  var n=0, vis=listas.filter(function(l){
+    if(l.status!=='gerada'||lib[l.id]||!wmsOndaPeCli(l.cliente_id)) return true;
+    var desde=wmsOndaPePar(l.cliente_id).onda_pe_desde; if(desde&&String(l.created_at||'')<String(desde)) return true;
+    n++; return false; });
+  return {visiveis:vis,n:n};
+}
+function wmsOndaPeHtml(fs,nEsc){
+  if(!wmsOndaPeTemAlgum()) return '';
+  var esc=ecomEsc, os=(wmsOndasPe||[]).filter(function(o){ return !fs.dep||o.cliente_id===fs.dep; }).slice(0,8);
+  var mot=function(f){ var k=Object.keys(f||{}); return k.length?k.map(function(x){ return f[x]+' '+esc(x); }).join(' · '):''; };
+  var cards=os.map(function(o){ var cli=(clientes||[]).find(function(c){return c.id===o.cliente_id;})||{}, imp=!!o.impressa_em, fora=mot(o.fora);
+    return '<div style="border:'+(imp?'1px solid var(--border)':'1.5px solid #1e3a8a')+';border-radius:12px;padding:10px 14px;background:var(--bg);display:flex;align-items:center;gap:14px;flex-wrap:wrap">'
+      +'<div style="flex:1;min-width:220px"><div style="font-size:14px;font-weight:800;color:var(--text)">Onda '+esc(o.codigo)+' · '+esc(cli.nome||'')+' · '+esc(o.horario)+'</div>'
+      +'<div style="font-size:12px;color:var(--text2);margin-top:2px"><b>'+o.pedidos+'</b> pedido(s) · '+Math.round(Number(o.unidades)||0).toLocaleString('pt-BR')+' un. · '+new Date(o.criada_em).toLocaleDateString('pt-BR')
+      +(imp?' · <span style="color:var(--green-text);font-weight:600">impressa '+new Date(o.impressa_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+(o.impressa_por?' por '+esc(o.impressa_por):'')+'</span>':' · <span style="color:var(--amber-text);font-weight:700">não impressa</span>')+'</div>'
+      +(fora?'<div style="font-size:11.5px;color:var(--amber-text);margin-top:2px">Ficaram para a próxima onda: '+fora+'</div>':'')+'</div>'
+      +(o.pedidos?'<button class="btn btn-sm'+(imp?'':' btn-p')+'" onclick="wmsOndaPeImprimir(\''+o.id+'\')">&#128424; '+(imp?'Reimprimir':'Imprimir onda')+'</button>':'<span style="font-size:12px;color:var(--text3)">nenhum pedido pronto</span>')+'</div>'; }).join('');
+  return '<div style="margin-bottom:12px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><div style="font-size:12px;font-weight:700;color:var(--text2)">Ondas (igual à PE)</div>'
+    +'<div style="display:flex;gap:10px;align-items:center">'+(nEsc?'<span style="font-size:11.5px;color:var(--text3)">'+nEsc+' lista(s) aguardando nota/etiqueta — entram na próxima onda</span>':'')+'<button class="btn btn-sm" onclick="wmsOndaPeCarregar(true)">&#8635;</button></div></div>'
+    +(cards?'<div style="display:flex;flex-direction:column;gap:6px">'+cards+'</div>':'<div style="font-size:12px;color:var(--text3)">Nenhuma onda nos últimos 3 dias. A próxima sai no horário configurado.</div>')+'</div>';
+}
+async function wmsOndaPeImprimir(id){
+  var o=(wmsOndasPe||[]).find(function(x){return x.id===id;}); if(!o||!(o.listas||[]).length) return;
+  try{ var ls=await dbSelect('wms_listas_separacao','id=in.('+o.listas.join(',')+')')||[];   // a lista nasceu no banco: garante na memória (depositante da onda)
+    ls.forEach(function(l){ if(!wmsListasSeparacao.some(function(x){return x.id===l.id;})) wmsListasSeparacao.push(l); }); }catch(_e){}
+  await wmsOndaImprimir(o.listas);
+  if(!o.impressa_em){ var quem=(profile&&profile.full_name)||'', em=new Date().toISOString();
+    try{ await dbUpdate('wms_ondas',o.id,{impressa_em:em,impressa_por:quem}); o.impressa_em=em; o.impressa_por=quem; }catch(_e){}
+    render(); }
+}
 function rWmsSeparacao(){return wmsAbaBar()+wmsContraOrdensHtml()+wmsIdxEscopo(function(){return rWmsSeparacao_i();});}
 function rWmsSeparacao_i(){
   const cid=company?.id;
@@ -38473,6 +38525,7 @@ function rWmsSeparacao_i(){
   if(_fs.dep)listas=listas.filter(l=>l.cliente_id===_fs.dep);
   if(_fs.de)listas=listas.filter(l=>_dataL(l)>=_fs.de);
   if(_fs.ate)listas=listas.filter(l=>_dataL(l)<=_fs.ate);
+  const _opeEsc=wmsOndaPeEscondidas(listas); listas=_opeEsc.visiveis;   // v1.0.1484: onda igual à PE — lista só aparece depois de entrar numa onda
   const _listasSt=_fs.st?listas.filter(l=>l.status===_fs.st):listas;
   const _ocSep=wmsSepOndaCapa(_listasSt,_fs);   // v1.0.1451: onda (lista gerada em) e capa
   const _listasView=_ocSep.lista;
@@ -38547,7 +38600,7 @@ function rWmsSeparacao_i(){
       </div></td>
     </tr>`;
   }).join('');
-  return `${topo}${wmsSelBarHtml('sep')}${wmsSelHint('sep')}${wmsTFBar('sep',WMS_CHIPS_SEP,'Buscar lista / pedido...')}${_ocSep.html}<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div id="wms-sep-count" style="font-size:12px;color:var(--text3)">${_listasView.length} lista(s) de separação</div><button class="btn btn-sm" onclick="wmsSepMarcarTodas()" title="Marca todas as listas visíveis (filtro + busca)">☑ Marcar todas</button></div><div id="wms-sep-list" style="overflow:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text2);background:var(--bg2)">${['','Lista','Gerada em','Pedido · Depositante','Tipo','Progresso','Capa','Status',''].map(h=>`<th style="${WMS_TB_TH}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `${topo}${wmsOndaPeHtml(_fs,_opeEsc.n)}${wmsSelBarHtml('sep')}${wmsSelHint('sep')}${wmsTFBar('sep',WMS_CHIPS_SEP,'Buscar lista / pedido...')}${_ocSep.html}<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div id="wms-sep-count" style="font-size:12px;color:var(--text3)">${_listasView.length} lista(s) de separação</div><button class="btn btn-sm" onclick="wmsSepMarcarTodas()" title="Marca todas as listas visíveis (filtro + busca)">☑ Marcar todas</button></div><div id="wms-sep-list" style="overflow:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text2);background:var(--bg2)">${['','Lista','Gerada em','Pedido · Depositante','Tipo','Progresso','Capa','Status',''].map(h=>`<th style="${WMS_TB_TH}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function wmsListaDetalhe(id){
@@ -39551,10 +39604,12 @@ function wmsCxNfHtml(p){
   if(!wmsCxExigeNf(p)) return ''; var n=p._nf||{};
   return '<div style="margin-top:10px;font-size:14px;color:var(--green-text,#059669);font-weight:600">NF '+ecomEsc(n.num||'')+' autorizada'+(wmsCxUsaCorreios(p)?' &middot; etiqueta dos Correios sai ao concluir':'')+'</div>';
 }
-function wmsCxProd(cliId,code){
+function wmsCxProd(cliId,code,linhas){
   var c=String(code||'').trim().toUpperCase(); if(!c) return null;
   var ps=(wmsProdutos||[]).filter(function(p){return p.cliente_id===cliId;});
-  var pr=ps.find(function(p){ return String(p.ean||'').trim().toUpperCase()===c || String(p.sku||'').trim().toUpperCase()===c; });
+  var cands=ps.filter(function(p){ return String(p.ean||'').trim().toUpperCase()===c || String(p.sku||'').trim().toUpperCase()===c; });
+  // v1.0.1484: o mesmo EAN em mais de um produto (ex.: a amostra com o EAN do produto) → vale o que este pedido ainda espera
+  var pr=(cands.length>1&&Array.isArray(linhas))?(cands.find(function(p){ var sk=String(p.sku||'').trim().toUpperCase(); return linhas.some(function(l){ return String(l.sku||'').toUpperCase()===sk&&l.conf<l.qtd; }); })||cands[0]):cands[0];
   if(pr) return {sku:String(pr.sku).trim(),lote:null};
   var i=c.indexOf('-'); if(i>0){ var sk=c.slice(0,i); pr=ps.find(function(p){return String(p.sku||'').trim().toUpperCase()===sk;}); if(pr) return {sku:String(pr.sku).trim(),lote:c.slice(i+1)}; }   // QR da etiqueta de chão
   return null;
@@ -39680,7 +39735,7 @@ async function wmsCxScan(code){
       ecomBeep(); wmsCxFlash('Bipe a folha da onda ou a folha do pedido para começar','amber'); return;
     }
     // 3) produto
-    var pr=wmsCxProd(atual.cliente_id,code);
+    var pr=wmsCxProd(atual.cliente_id,code,atual._linhas);
     if(!pr){ if(/^\d{3,8}$/.test(code)&&wmsCx.modo==='pedido'&&!atual._linhas.some(function(l){return l.conf>0;})){ await wmsCxAbrirPedido(code); return; }
       ecomBeep(); wmsCxFlash('Produto não cadastrado: '+code,'red'); return; }
     var ln=atual._linhas.find(function(l){ return l.conf<l.qtd && l.sku.toUpperCase()===pr.sku.toUpperCase() && (!pr.lote||l.lote.toUpperCase()===pr.lote); });
