@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1485 | Gerado: 2026-12-06 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1486 | Gerado: 2026-12-06 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1854,7 +1854,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1485';
+const APP_VERSION='v1.0.1486';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -48199,10 +48199,29 @@ async function wmsPedDevolverSapSalvar(id){
   try{ await wmsPedExcluirCore(p,'Devolvido ao SAP para ajuste: '+txt,sep,quem,agora,ref); }
   catch(e){ portErr('Erro: '+String(e&&e.message||e)); return; }
   let x={}; try{ const r=await sapAcao('fechar_lista',{pedido_id:id,motivo:'devolvido para ajuste'}); x=(r&&r.resultados&&r.resultados[0])||r||{}; }catch(e){ x={ok:false,erro:String(e&&e.message||e)}; }
+  // v1.0.1486 (CH-0108): pedido sem lista no SAP (ex.: travado em "Aguardando saldo") — a integração não gravava a marca da devolução
+  //   (payload.sap_upd_ref) e por isso não trazia o pedido de volta depois que o cliente alterava no SAP (46104). O VERUS grava a marca aqui.
+  if(!x.ok&&/sem lista de separa/i.test(String(x.erro||''))&&await wmsPedDevolverMarcar(id)) x={ok:true,semLista:true};
   portClose();
-  if(x.ok) showToast('Pedido '+(p.numero_pedido||'')+' devolvido: lista fechada e lotes tirados no SAP. O cliente já pode alterar.'+(sep.length?' Contra-ordem gerada (WMS → Separação).':''),'green');
+  if(x.semLista) showToast('Pedido '+(p.numero_pedido||'')+' devolvido. Ele não tinha lista de separação no SAP: o cliente já pode alterar, e o pedido volta sozinho em até 5 minutos depois da alteração.','green');
+  else if(x.ok) showToast('Pedido '+(p.numero_pedido||'')+' devolvido: lista fechada e lotes tirados no SAP. O cliente já pode alterar.'+(sep.length?' Contra-ordem gerada (WMS → Separação).':''),'green');
   else showToast('Separação desfeita aqui, mas o SAP ainda não liberou: '+(x.erro||'sem resposta')+'. A integração tenta de novo sozinha em até 5 minutos.','amber');
   render();
+}
+// v1.0.1486 (CH-0108): marca da devolução para pedido sem lista no SAP — hora da última alteração do pedido no SAP (a integração só
+//   reimporta quando o cliente altera DEPOIS dela); sem leitura do SAP, vale a hora atual. Mesmos campos que a integração grava ao fechar a lista.
+async function wmsPedDevolverMarcar(pid){
+  try{
+    const ip=((await dbSelect('intg_pedidos','pedido_verus_id=eq.'+pid+'&select=id,pedido_externo_id,payload'))||[])[0]; if(!ip||!Number(ip.pedido_externo_id)) return false;
+    let ref=0;
+    try{
+      const r=await sapAcao('sl_get',{rota:'Orders('+Number(ip.pedido_externo_id)+')?$select=UpdateDate,UpdateTime'}), y=(r&&r.resultados&&r.resultados[0])||r||{};
+      if(y.ok&&y.corpo){ const o=JSON.parse(y.corpo), d=String(o.UpdateDate||'').slice(0,10), h=String(o.UpdateTime||'00:00:00').slice(0,8); if(/^\d{4}-\d{2}-\d{2}$/.test(d)) ref=Date.parse(d+'T'+(h.length===5?h+':00':h)+'-03:00')||0; }
+    }catch(_e){}
+    const pl=Object.assign({},ip.payload||{},{picklist_fechada_em:new Date().toISOString(),sap_upd_ref:ref||Date.now()});
+    await dbUpdate('intg_pedidos',ip.id,{payload:pl});
+    return true;
+  }catch(_e){ return false; }
 }
 // ═══ v1.0.1469 · QUANTIDADE ALTERADA NO SAP DEPOIS DA IMPORTAÇÃO ═══
 // O VERUS não relê os itens de um pedido do SAP já importado. Se o cliente muda a quantidade lá, o faturamento recusa
