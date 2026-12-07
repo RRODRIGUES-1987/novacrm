@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1490 | Gerado: 2026-12-07 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1491 | Gerado: 2026-12-07 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1490';
+const APP_VERSION='v1.0.1491';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -37983,11 +37983,13 @@ function wmsRomaneioDetalhe(id){
       ${podeAdd?`<button class="btn btn-sm" onclick="wmsRomAddPedidoModal('${id}')">+ Adicionar pedido</button>`:''}
     </div>
     <div style="border:1px solid var(--border);border-radius:8px;max-height:300px;overflow:auto">${linhasPed}</div>
+    <div id="rom-avulsas"></div>
     <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;text-align:right">
       <button class="btn btn-sm" onclick="wmsCancelarRomaneio('${id}')" style="color:var(--red-text)">🗑 Cancelar romaneio</button>
     </div>`,
     'portClose()',{saveLabel:'Fechar',width:'560px'});
   wmsRomUnidadesTela(peds.map(p=>p.id));   // v1.0.1482 (CH-0128)
+  if(typeof wmsRomAvulsasTela==='function') wmsRomAvulsasTela(id);   // v1.0.1491 (CH-0135)
 }
 // v1.0.1482 (CH-0128): unidades por pedido e total do romaneio no detalhe (soma dos itens do pedido, sem os cancelados)
 async function wmsRomUnidadesTela(pids){
@@ -38036,6 +38038,8 @@ async function wmsRomEncerrarSemPrisma(ids){
   if(comPrisma.length)fora.push(comPrisma.length+' de depositante que exige prisma ('+comPrisma.map(r=>r.numero).slice(0,4).join(', ')+')');
   if(vazios.length)fora.push(vazios.length+' sem pedido ('+vazios.map(r=>r.numero).slice(0,4).join(', ')+')');
   if(!alvo.length){showToast('Nada para encerrar'+(fora.length?': '+fora.join(' · '):'.'),'amber');return;}
+  const _avP=await wmsRomAvulsasPend(alvo.map(r=>r.id));   // v1.0.1491 (CH-0135)
+  if(_avP.length){ showToast('Não dá para encerrar: '+wmsRomAvulsasPendMsg(_avP),'amber'); return; }
   const msg='Encerrar o carregamento de '+alvo.length+' romaneio(s) sem prisma?\n\n'+alvo.map(r=>'• '+r.numero+' · '+peds.filter(p=>p.romaneio_id===r.id).length+' pedido(s)').join('\n')
     +'\n\n'+pAlvo.length+' pedido(s) passam para "embarcado".'
     +(naoConf.length?'\n\n⚠ '+naoConf.length+' pedido(s) ainda não conferidos: '+naoConf.slice(0,8).map(p=>(p.numero_curto||p.numero_pedido)+' ('+p.status+')').join(', ')+(naoConf.length>8?'…':''):'')
@@ -38073,12 +38077,16 @@ async function wmsRomImprimir(ids){
       if(peds.some(p=>wmsCliParam(p.cliente_id,'romaneio_unidades')===true)){ try{ (await wmsSelIn('wms_pedido_itens','pedido_id',pids,'select=pedido_id,quantidade,status')||[]).forEach(i=>{ if(String(i.status||'')!=='cancelado') uniPed[i.pedido_id]=(uniPed[i.pedido_id]||0)+(Number(i.quantidade)||0); }); }catch(_u){} }
     }
   }catch(err){ showToast('Erro ao ler os pedidos: '+(err.message||err),'red'); return; }
+  let avs=[]; try{ avs=await wmsSelIn('wms_etiquetas_avulsas','romaneio_id',roms.map(r=>r.id),'status=neq.cancelada&select=romaneio_id,codigo,pedido_numero,nf,dest,vol_num,vol_total,peso_kg&order=codigo.asc')||[]; }catch(_av){ avs=[]; }   // v1.0.1491 (CH-0135)
   const sheets=[];
   roms.forEach(r=>{
     const ps=peds.filter(p=>p.romaneio_id===r.id).sort((a,b)=>String(a.numero_pedido||'').localeCompare(String(b.numero_pedido||''),'pt-BR',{numeric:true}));
     const cli=clientes.find(c=>c.id===(r.cliente_id||(ps[0]&&ps[0].cliente_id)))||{};
     const comUni=wmsCliParam(cli.id,'romaneio_unidades')===true, fmtUn=n=>(+n||0).toLocaleString('pt-BR',{maximumFractionDigits:3});   // v1.0.1482 (CH-0128)
     let totVol=0,totKg=0,semVol=0,totUn=0;
+    const avR=avs.filter(a=>a.romaneio_id===r.id);   // v1.0.1491 (CH-0135): volumes avulsos de reenvio saem no romaneio, marcados
+    const avRows=avR.map(a=>{ let d=a.dest||{}; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(_d){ d={}; } }
+      return '<tr><td>'+e(a.pedido_numero||'')+'<br><b>REENVIO '+e(a.codigo)+'</b></td><td>'+e(a.nf||'—')+'</td><td>'+e(d.nome||'')+'</td><td>'+e((d.cidade||'')+(d.uf?('/'+d.uf):''))+'</td><td style="text-align:center">'+a.vol_num+'/'+a.vol_total+'</td>'+(comUni?'<td style="text-align:center">—</td>':'')+'<td style="text-align:right">'+(a.peso_kg&&a.vol_total===1?fmtKg(a.peso_kg):'—')+'</td></tr>'; }).join('');
     const rows=ps.map(p=>{
       const d=docs.find(x=>x.pedido_id===p.id)||{}, xml=String(d.conteudo||'');
       const nfNum=d.numero||nfs.filter(x=>x.pedido_id===p.id).map(x=>x.numero).filter(Boolean).join(', ')||'';
@@ -38089,7 +38097,7 @@ async function wmsRomImprimir(ids){
       totKg+=kg;
       const un=uniPed[p.id]||0; totUn+=un;
       return '<tr><td>'+e(p.numero_curto||p.numero_pedido||'')+'</td><td>'+e(nfNum||'—')+'</td><td>'+e(p.destinatario_nome||'')+'</td><td>'+e((p.cidade||'')+(p.uf?('/'+p.uf):''))+'</td><td style="text-align:center">'+(vol||'—')+'</td>'+(comUni?'<td style="text-align:center">'+(un?fmtUn(un):'—')+'</td>':'')+'<td style="text-align:right">'+(kg?fmtKg(kg):'—')+'</td></tr>';
-    }).join('')||'<tr><td colspan="'+(comUni?7:6)+'" style="text-align:center;color:#888">Sem pedidos</td></tr>';
+    }).join('')+avRows||'<tr><td colspan="'+(comUni?7:6)+'" style="text-align:center;color:#888">Sem pedidos</td></tr>';
     const num=String(r.numero||'').split('/')[0];
     const transp=r.transportadora||(ps.find(p=>p.transportadora)||{}).transportadora||'';
     const dataTxt=(r.data?new Date(r.data+'T00:00:00').toLocaleDateString('pt-BR'):'')+(wmsRomCarregadoTxt(r)?' · carregado em '+wmsRomCarregadoTxt(r):'');   // v1.0.1471 (CH-0115)
@@ -38099,8 +38107,8 @@ async function wmsRomImprimir(ids){
       +'<div style="font-size:14px;font-weight:700;margin-top:2px">N&ordm; '+e(r.numero||'')+' &middot; '+e(dataTxt)+'</div>'
       +'<div style="margin-top:2px">Depositante: <b>'+e(cli.razao_social||cli.nome||'—')+'</b>'+(transp?' &middot; Transportadora: <b>'+e(transp)+'</b>':'')+'</div></div>'+ecomFolhaBarcode(num)+'</div>'
       +'<table><thead><tr><th>Pedido</th><th>NF</th><th>Destinat&aacute;rio</th><th>Cidade/UF</th><th>Vol.</th>'+(comUni?'<th>Unid.</th>':'')+'<th>Peso (kg)</th></tr></thead><tbody>'+rows+'</tbody></table>'
-      +'<div class="tot-vol"><span class="tot-vol-lbl">Total de volumes:</span><span class="tot-vol-num">'+(totVol||ps.length)+'</span>'
-      +'<span style="margin-left:20px;font-size:14px;color:#555">'+ps.length+' pedido(s)'+(comUni?' &middot; <b>'+fmtUn(totUn)+' unidades</b>':'')+' &middot; '+fmtKg(totKg)+' kg'+(semVol&&totVol?' &middot; '+semVol+' sem volume na NF':'')+(!totVol?' &middot; 1 volume por pedido (sem NF)':'')+'</span></div>'
+      +'<div class="tot-vol"><span class="tot-vol-lbl">Total de volumes:</span><span class="tot-vol-num">'+((totVol||ps.length)+avR.length)+'</span>'
+      +'<span style="margin-left:20px;font-size:14px;color:#555">'+ps.length+' pedido(s)'+(comUni?' &middot; <b>'+fmtUn(totUn)+' unidades</b>':'')+' &middot; '+fmtKg(totKg)+' kg'+(semVol&&totVol?' &middot; '+semVol+' sem volume na NF':'')+(!totVol&&ps.length?' &middot; 1 volume por pedido (sem NF)':'')+(avR.length?' &middot; <b>'+avR.length+' volume(s) avulso(s) de reenvio</b>':'')+'</span></div>'
       +'<div class="assinaturas">'
       +'<div class="assin"><div class="lbl">MK LOG&Iacute;STICA</div><div class="campo">Nome: ______________________________</div><div class="campo">Documento: __________________________</div><div class="sig">Assinatura</div></div>'
       +'<div class="assin"><div class="lbl">COLETADO POR</div><div class="campo">Nome: ______________________________</div><div class="campo">Placa: ______________________________</div><div class="sig">Assinatura</div></div>'
@@ -38113,6 +38121,8 @@ async function wmsRomImprimir(ids){
 // Cancela um romaneio: libera os pedidos (volta romaneio_id=null), libera prisma, apaga o romaneio
 async function wmsCancelarRomaneio(id){
   const r=wmsRomaneios.find(x=>x.id===id);if(!r)return;
+  { let _av=[]; try{ _av=await dbSelect('wms_etiquetas_avulsas','romaneio_id=eq.'+id+'&status=neq.cancelada&select=codigo&limit=5')||[]; }catch(_e){ _av=[]; }   // v1.0.1491 (CH-0135)
+    if(_av.length){ showToast('Este romaneio tem etiqueta avulsa de reenvio ('+_av.map(a=>a.codigo).join(', ')+'). Passe a etiqueta para outro romaneio ou cancele-a antes de cancelar o romaneio.','amber'); return; } }
   if(!confirm('Cancelar o romaneio '+r.numero+'? Os pedidos voltam a ficar sem romaneio. Esta ação não pode ser desfeita.'))return;
   try{
     // libera pedidos
@@ -38172,6 +38182,8 @@ async function wmsRomStatus(id,novo){
   // finalizar (carregado): libera prisma e doca
   if(novo==='carregado'){
     try{
+      const _avP=await wmsRomAvulsasPend([id]);   // v1.0.1491 (CH-0135)
+      if(_avP.length){ if(typeof showToast==='function')showToast('Não dá para concluir: '+wmsRomAvulsasPendMsg(_avP),'amber'); return; }
       await dbUpdate('wms_romaneios',id,{status:novo});
       const r=wmsRomaneios.find(x=>x.id===id);if(r)r.status=novo;
       // libera o prisma
@@ -48252,6 +48264,159 @@ function wmsEtqReenvioPrint(b64){
   var dados=[{type:'pixel',format:'pdf',flavor:'base64',data:b64,options:{pageWidth:100,pageHeight:150,units:'mm',scaleContent:true}}];
   wmsCxQz(dados,100,150).then(function(ok){ if(!ok) wmsCxPdfPrintDialogo(b64); }).catch(function(){ wmsCxPdfPrintDialogo(b64); });
 }
+// ═══ v1.0.1491 (CH-0135) · ETIQUETA AVULSA DE REENVIO — transportadora sem integração (Quality, Braspress…)
+//   Sempre ligada a um pedido JÁ EMBARCADO e a um romaneio (um aberto, da próxima coleta, ou um romaneio filho criado na hora).
+//   Não mexe em estoque, nota nem no pedido. Tudo fica em wms_etiquetas_avulsas, gravada só pelas funções wms_etq_avulsa_* do banco,
+//   que carimbam o usuário logado: quem gerou, quem bipou no carregamento, quem moveu, reimprimiu ou cancelou, e quando.
+//   Gerar/mover/cancelar/reimprimir: admin ou "criar" em wms-etiqueta-reenvio. Bipar: quem opera o romaneio.
+function wmsEtqAvErr(e){ return String(e&&e.message||e).replace(/^\[rpc [^\]]+\]\s*/,''); }
+function wmsEtqAvDt(iso){ if(!iso) return ''; var d=new Date(iso); if(isNaN(d)) return ''; return d.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); }
+function wmsPedBtnEtqAvulsa(p){
+  if(!p||['embarcado','expedido'].indexOf(String(p.status||''))<0||!wmsEtqReenvioPode()) return '';
+  return `<button class="btn btn-sm" onclick="wmsEtqAvulsaModal('${p.id}')" title="Reenvio de pedido já embarcado por transportadora sem integração: gera etiqueta interna, ligada a um romaneio, com registro de quem gerou e de quem bipou">🏷 Etiqueta avulsa (reenvio)</button>`;
+}
+async function wmsEtqAvulsaRomAbertos(cid,clienteId){
+  try{ return await dbSelect('wms_romaneios','company_id=eq.'+cid+'&cliente_id=eq.'+clienteId+'&status=in.(pendente,em_carregamento)&select=id,numero,data,transportadora,status,movimento&order=created_at.desc&limit=40')||[]; }catch(_e){ return []; }
+}
+async function wmsEtqAvulsaModal(id){
+  if(!wmsEtqReenvioPode()){ showToast('Sem permissão para gerar etiqueta avulsa.','amber'); return; }
+  var p=null, ant=[], roms=[];
+  try{ p=((await dbSelect('wms_pedidos','id=eq.'+id+'&select=id,company_id,numero_pedido,numero_curto,cliente_id,status,transportadora,destinatario_nome,destinatario,endereco,cidade,uf,cep,romaneio_id'))||[])[0]||null; }catch(_e){}
+  if(!p){ showToast('Pedido não encontrado.','amber'); return; }
+  if(['embarcado','expedido'].indexOf(String(p.status||''))<0){ showToast('O pedido ainda não embarcou: etiqueta avulsa é só para reenvio.','amber'); return; }
+  try{ ant=await dbSelect('wms_etiquetas_avulsas','pedido_id=eq.'+id+'&select=codigo,status,romaneio_numero,vol_num,vol_total,gerada_por_nome,gerada_em,bipada_por_nome,bipada_em&order=gerada_em.desc&limit=30')||[]; }catch(_e){ ant=null; }
+  if(ant===null){ showToast('A etiqueta avulsa ainda não está disponível neste ambiente (tabela não encontrada).','amber'); return; }
+  roms=(await wmsEtqAvulsaRomAbertos(p.company_id||company.id,p.cliente_id)).filter(function(r){ return r.movimento!=='entrada'; });
+  var e=ecomEsc, tr=/correio/i.test(String(p.transportadora||''))?'':String(p.transportadora||'');
+  var hist=ant.length?'<div style="font-size:12px;color:var(--text2);margin-top:4px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg2)"><b>Este pedido já tem '+ant.length+' etiqueta(s) avulsa(s):</b><br>'
+    +ant.map(function(a){ return e(a.codigo)+' ('+a.vol_num+'/'+a.vol_total+') · '+e(a.romaneio_numero||'')+' · '+(a.status==='bipada'?'bipada por '+e(a.bipada_por_nome||'')+' '+wmsEtqAvDt(a.bipada_em):a.status==='cancelada'?'cancelada':'gerada por '+e(a.gerada_por_nome||'')+' '+wmsEtqAvDt(a.gerada_em)+', ainda não bipada'); }).join('<br>')+'</div>':'';
+  var optRom='<option value="">➕ Criar romaneio filho (novo) para este reenvio</option>'
+    +roms.map(function(r){ return '<option value="'+r.id+'">'+e(r.numero||'')+' · '+(r.data?new Date(r.data+'T00:00:00').toLocaleDateString('pt-BR'):'')+(r.transportadora?' · '+e(r.transportadora):'')+(r.status==='em_carregamento'?' · em carregamento':'')+'</option>'; }).join('');
+  var inp=function(idc,lbl,val,extra){ return '<div style="flex:1;min-width:'+(extra||'140px')+'"><label class="fl">'+lbl+'</label><input class="fi" id="'+idc+'" value="'+e(val||'')+'"></div>'; };
+  portModal('Etiqueta avulsa (reenvio) · pedido '+e(p.numero_curto||p.numero_pedido||''),
+    '<div style="font-size:12.5px;line-height:1.5;color:var(--text2)">Para volume que precisa sair de novo de um pedido <b>já embarcado</b> (faltou unidade, volume ficou para trás). Não mexe em estoque nem na nota. A etiqueta fica registrada no seu nome e precisa ser <b>bipada no romaneio</b> na hora da coleta.</div>'+hist
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px">'+inp('eav-nome','Destinatário',p.destinatario_nome||p.destinatario,'260px')+inp('eav-cep','CEP',p.cep,'110px')+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px">'+inp('eav-end','Endereço',p.endereco,'260px')+inp('eav-cid','Cidade',p.cidade,'140px')+inp('eav-uf','UF',p.uf,'60px')+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px">'+inp('eav-transp','Transportadora do reenvio',tr,'240px')
+      +'<div style="width:90px"><label class="fl">Volumes</label><input class="fi" id="eav-vol" type="number" min="1" max="20" value="1"></div>'
+      +'<div style="width:110px"><label class="fl">Peso total (kg)</label><input class="fi" id="eav-peso" type="number" min="0" step="0.001" placeholder="opcional"></div></div>'
+    +'<div><label class="fl">O que vai na caixa</label><textarea class="fi" id="eav-cont" rows="2" placeholder="ex.: 15 un. Omegapure DHA, lote 783"></textarea></div>'
+    +'<div><label class="fl">Motivo do reenvio</label><textarea class="fi" id="eav-mot" rows="2" placeholder="ex.: cliente recebeu 1 de 16; reenvio do complemento"></textarea></div>'
+    +'<div><label class="fl">Romaneio em que este volume vai sair</label><select class="fi" id="eav-rom">'+optRom+'</select>'
+      +'<div style="font-size:11px;color:var(--text3);margin-top:3px">Escolha um romaneio aberto da próxima coleta, ou crie um romaneio filho só para o reenvio. Se a coleta não vier, a etiqueta pode ser passada para outro romaneio.</div></div>',
+    "wmsEtqAvulsaGerar('"+p.id+"')",{saveLabel:'Gerar etiqueta avulsa',width:'640px'});
+}
+var _wmsEtqAvBusy=false;
+async function wmsEtqAvulsaGerar(id){
+  if(_wmsEtqAvBusy) return;
+  var v=function(k){ return String((ge(k)||{}).value||'').trim(); };
+  var transp=v('eav-transp'), cont=v('eav-cont'), mot=v('eav-mot'), vol=parseInt(v('eav-vol'),10)||1, peso=parseFloat(String(v('eav-peso')).replace(',','.'))||null;
+  if(!v('eav-nome')){ portErr('Informe o destinatário.'); return; }
+  if(!transp){ portErr('Informe a transportadora do reenvio.'); return; }
+  if(/correio/i.test(transp)){ portErr('Os Correios não aceitam etiqueta interna. Para Correios use o botão "Etiqueta nova (reenvio)".'); return; }
+  if(vol<1||vol>20){ portErr('Volumes: de 1 a 20.'); return; }
+  if(!cont){ portErr('Escreva o que vai na caixa.'); return; }
+  if(!mot){ portErr('Escreva o motivo do reenvio.'); return; }
+  _wmsEtqAvBusy=true; portSaving();
+  try{
+    var a=await dbRpc('wms_etq_avulsa_gerar',{p_pedido:id,p_romaneio:v('eav-rom')||null,p_transportadora:transp,p_volumes:vol,p_peso_kg:peso,p_conteudo:cont,p_motivo:mot,
+      p_dest:{nome:v('eav-nome'),endereco:v('eav-end'),cidade:v('eav-cid'),uf:v('eav-uf').toUpperCase(),cep:v('eav-cep')}});
+    if(!a||a.ok!==true||!a.etiquetas||!a.etiquetas.length) throw new Error('a etiqueta não foi criada');
+    var rm=a.romaneio||{};
+    if(rm.filho&&rm.linha&&typeof wmsRomaneios!=='undefined'&&Array.isArray(wmsRomaneios)&&!wmsRomaneios.find(function(x){return x.id===rm.id;})) wmsRomaneios=[rm.linha].concat(wmsRomaneios);
+    portClose();
+    wmsEtqAvulsaPrint(a.etiquetas);
+    showToast(a.etiquetas.length+' etiqueta(s) avulsa(s) gerada(s) no romaneio '+(rm.numero||'')+(rm.filho?' (romaneio filho, criado agora)':'')+'. Bipe no romaneio na hora da coleta.','green');
+  }catch(e){ portErr(wmsEtqAvErr(e)); }
+  finally{ _wmsEtqAvBusy=false; }
+}
+function wmsEtqAvulsaPrint(rows){
+  var e=ecomEsc, cliNome=function(cid){ var c=(clientes||[]).find(function(x){return x.id===cid;})||{}; return c.razao_social||c.nome||''; };
+  var labels=(rows||[]).map(function(a){
+    var d=a.dest||{}; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(_e){ d={}; } }
+    var bc=(typeof wmsCode128DataUrl==='function')?wmsCode128DataUrl(a.codigo):null;
+    return '<div class="lb">'
+      +'<div class="top"><div><div class="mk">MK LOG&Iacute;STICA</div><div class="dep">'+e(cliNome(a.cliente_id))+'</div></div><div class="tag">REENVIO</div></div>'
+      +'<div class="sec"><div class="lbl">DESTINAT&Aacute;RIO</div><div class="nome">'+e(d.nome||'')+'</div><div class="end">'+e(d.endereco||'')+'</div><div class="end"><b>'+e(d.cidade||'')+(d.uf?' / '+e(d.uf):'')+'</b>'+(d.cep?' &middot; CEP '+e(d.cep):'')+'</div></div>'
+      +'<div class="grid"><div><div class="lbl">TRANSPORTADORA</div><div class="val">'+e(a.transportadora||'')+'</div></div><div><div class="lbl">VOLUME</div><div class="vol">'+a.vol_num+'/'+a.vol_total+'</div></div></div>'
+      +'<div class="grid"><div><div class="lbl">PEDIDO</div><div class="val big">'+e(a.pedido_numero||'')+'</div></div><div><div class="lbl">NF</div><div class="val big">'+e(a.nf||'—')+'</div></div>'+(a.peso_kg?'<div><div class="lbl">PESO TOTAL</div><div class="val">'+Number(a.peso_kg).toLocaleString('pt-BR')+' kg</div></div>':'')+'</div>'
+      +'<div class="sec"><div class="lbl">CONTE&Uacute;DO</div><div class="cont">'+e(a.conteudo||'')+'</div></div>'
+      +'<div class="bc">'+(bc?'<img src="'+bc+'">':'')+'<div class="cod">'+e(a.codigo)+'</div></div>'
+      +'<div class="foot">Romaneio '+e(a.romaneio_numero||'')+' &middot; gerada por '+e(a.gerada_por_nome||'')+' em '+wmsEtqAvDt(a.gerada_em)+'</div></div>';
+  }).join('');
+  if(!labels) return;
+  var html='<html><head><meta charset="utf-8"><title>Etiqueta avulsa</title><style>@page{size:100mm 150mm;margin:0}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}'
+    +'.lb{width:100mm;height:150mm;padding:4mm;display:flex;flex-direction:column;gap:2mm;page-break-after:always;overflow:hidden}.lb:last-child{page-break-after:auto}'
+    +'.top{display:flex;justify-content:space-between;align-items:center;border-bottom:.6mm solid #000;padding-bottom:1.5mm}.mk{font-size:13pt;font-weight:800}.dep{font-size:8pt}.tag{font-size:15pt;font-weight:800;border:.6mm solid #000;padding:1mm 3mm}'
+    +'.lbl{font-size:6.5pt;letter-spacing:.3mm;color:#333}.nome{font-size:14pt;font-weight:800;line-height:1.1}.end{font-size:10pt;line-height:1.2}'
+    +'.sec{border-bottom:.3mm solid #000;padding-bottom:1.5mm}.grid{display:flex;gap:4mm;border-bottom:.3mm solid #000;padding-bottom:1.5mm}.grid>div{flex:1;min-width:0}.val{font-size:10pt;font-weight:700}.val.big{font-size:14pt}.vol{font-size:20pt;font-weight:800}'
+    +'.cont{font-size:10pt;font-weight:700;max-height:22mm;overflow:hidden}.bc{margin-top:auto;text-align:center}.bc img{width:80mm;height:20mm}.cod{font-family:monospace;font-size:13pt;font-weight:800;letter-spacing:1mm}.foot{font-size:6.5pt;text-align:center;color:#333}'
+    +'</style></head><body>'+labels+'</body></html>';
+  var ifr=document.createElement('iframe'); ifr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(ifr);
+  var done=false; function go(){ if(done)return; done=true; try{ ifr.contentWindow.focus(); ifr.contentWindow.print(); }catch(_e){} setTimeout(function(){ ifr.remove(); },1500); }
+  ifr.contentDocument.open(); ifr.contentDocument.write(html); ifr.contentDocument.close(); ifr.onload=go; setTimeout(go,500);
+}
+// etiquetas avulsas ainda não bipadas dos romaneios (trava para fechar). Se a consulta falhar, não trava a operação.
+async function wmsRomAvulsasPend(romIds){
+  try{ var ids=(romIds||[]).filter(Boolean); if(!ids.length) return []; return await wmsSelIn('wms_etiquetas_avulsas','romaneio_id',ids,'status=eq.gerada&select=id,codigo,romaneio_id,romaneio_numero,pedido_numero')||[]; }catch(_e){ return []; }
+}
+function wmsRomAvulsasPendMsg(pend){ return pend.length+' etiqueta(s) avulsa(s) de reenvio ainda não bipada(s): '+pend.slice(0,6).map(function(a){ return a.codigo+' (pedido '+(a.pedido_numero||'?')+(a.romaneio_numero?', '+a.romaneio_numero:'')+')'; }).join(', ')+(pend.length>6?'…':'')+'. Bipe o volume no romaneio, passe a etiqueta para outro romaneio ou cancele-a.'; }
+var _wmsRomAv={};
+async function wmsRomAvulsasTela(romId){
+  var el=ge('rom-avulsas'); if(!el) return;
+  var rows=[]; try{ rows=await dbSelect('wms_etiquetas_avulsas','romaneio_id=eq.'+romId+'&select=*&order=gerada_em.asc,vol_num.asc')||[]; }catch(_e){ return; }
+  el=ge('rom-avulsas'); if(!el) return;
+  _wmsRomAv[romId]=rows;
+  if(!rows.length){ el.innerHTML=''; return; }
+  var e=ecomEsc, r=(wmsRomaneios||[]).find(function(x){return x.id===romId;})||{}, aberto=['pendente','em_carregamento'].indexOf(r.status)>=0, pode=wmsEtqReenvioPode();
+  var ativas=rows.filter(function(a){return a.status!=='cancelada';}), bip=ativas.filter(function(a){return a.status==='bipada';}).length, pend=ativas.length-bip;
+  var semPed=!(wmsPedidos||[]).some(function(p){return p.romaneio_id===romId;});
+  var lin=rows.map(function(a){
+    var chip=a.status==='bipada'?'<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--green-bg);color:var(--green-text)">✓ bipada · '+e(a.bipada_por_nome||'')+' '+wmsEtqAvDt(a.bipada_em)+'</span>'
+      :a.status==='cancelada'?'<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--bg2);color:var(--text3)">cancelada · '+e(a.cancelada_por_nome||'')+'</span>'
+      :'<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--amber-bg);color:var(--amber-text)">○ falta bipar</span>';
+    var btn=(pode&&a.status!=='cancelada'?'<button class="btn btn-sm" onclick="wmsRomAvulsaReimp(\''+romId+'\',\''+a.id+'\')" title="Imprimir de novo (fica registrado)">🖨</button>':'')
+      +(pode&&a.status==='gerada'?'<button class="btn btn-sm" onclick="wmsRomAvulsaMoverModal(\''+romId+'\',\''+a.id+'\')" title="A coleta não veio: passar para outro romaneio aberto">⇄</button><button class="btn btn-sm" style="color:var(--red-text)" onclick="wmsRomAvulsaCancelar(\''+romId+'\',\''+a.id+'\')" title="Cancelar a etiqueta (o volume não vai sair)">✕</button>':'');
+    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 11px;border-bottom:1px solid var(--border);'+(a.status==='cancelada'?'opacity:.55':'')+'"><div style="flex:1;min-width:0"><b style="font-family:monospace;font-size:13px">'+e(a.codigo)+'</b> <span style="font-size:12px">· pedido <b>'+e(a.pedido_numero||'')+'</b> · vol. '+a.vol_num+'/'+a.vol_total+'</span> '+chip
+      +'<div style="font-size:11px;color:var(--text2);margin-top:2px">'+e(a.conteudo||'')+'</div>'
+      +'<div style="font-size:10.5px;color:var(--text3);margin-top:1px">'+e(a.transportadora||'')+' · gerada por '+e(a.gerada_por_nome||'')+' em '+wmsEtqAvDt(a.gerada_em)+(a.romaneio_origem_numero?' · pedido saiu no '+e(a.romaneio_origem_numero):'')+' · motivo: '+e(a.motivo||'')+'</div></div><div style="display:flex;gap:4px">'+btn+'</div></div>';
+  }).join('');
+  el.innerHTML='<div style="margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-size:12px;font-weight:600;color:var(--text2)">Etiquetas avulsas (reenvio) <span style="font-weight:700;color:'+(pend?'var(--amber-text)':'var(--green-text)')+'">· '+bip+' de '+ativas.length+' bipada(s)</span></div>'
+      +(aberto&&semPed&&ativas.length?'<button class="btn btn-p btn-sm" onclick="wmsRomStatus(\''+romId+'\',\'carregado\')" title="Romaneio só de reenvio: conclui depois de bipar todas as etiquetas">✓ Concluir romaneio de reenvio</button>':'')+'</div>'
+    +(aberto&&pend?'<div style="display:flex;gap:6px;margin-bottom:6px"><input class="fi" id="rom-av-bipe" placeholder="Bipe aqui a etiqueta avulsa (AV…)" autocomplete="off" onkeydown="if(event.key===\'Enter\'){event.preventDefault();wmsRomAvulsaBipar(\''+romId+'\');}"><button class="btn btn-sm" onclick="wmsRomAvulsaBipar(\''+romId+'\')">Bipar</button></div><div id="rom-av-msg" style="font-size:12px;margin-bottom:6px"></div>':'')
+    +'<div style="border:1px solid var(--border);border-radius:8px;max-height:240px;overflow:auto">'+lin+'</div></div>';
+}
+async function wmsRomAvulsaBipar(romId){
+  var inp=ge('rom-av-bipe'), cod=String((inp||{}).value||'').trim(); if(!cod) return;
+  var msg=function(t,ok){ var m=ge('rom-av-msg'); if(m){ m.textContent=t; m.style.color=ok?'var(--green-text)':'var(--red-text)'; m.style.fontWeight='700'; } };
+  try{
+    var a=await dbRpc('wms_etq_avulsa_bipar',{p_codigo:cod,p_romaneio:romId});
+    if(a&&a.ok===true){ await wmsRomAvulsasTela(romId); msg('✓ '+((a.etiqueta||{}).codigo||cod)+' bipada.',true); }
+    else { msg('✕ '+((a&&a.erro)||'não foi possível bipar'),false); if(typeof ecomBeep==='function') ecomBeep(); if(inp){ inp.value=''; } }
+  }catch(e){ msg('✕ '+wmsEtqAvErr(e),false); if(typeof ecomBeep==='function') ecomBeep(); }
+  var i2=ge('rom-av-bipe'); if(i2){ i2.value=''; i2.focus(); }
+}
+async function wmsRomAvulsaReimp(romId,avId){
+  try{ var a=await dbRpc('wms_etq_avulsa_reimpressa',{p_id:avId}); if(!a||a.ok!==true) throw new Error('não consegui registrar a reimpressão'); wmsEtqAvulsaPrint([a.etiqueta]); }
+  catch(e){ showToast(wmsEtqAvErr(e),'red'); }
+}
+async function wmsRomAvulsaCancelar(romId,avId){
+  var a=(_wmsRomAv[romId]||[]).find(function(x){return x.id===avId;})||{};
+  var mot=prompt('Cancelar a etiqueta avulsa '+(a.codigo||'')+' (pedido '+(a.pedido_numero||'')+')?\n\nUse só se este volume NÃO vai mais sair. Destrua a etiqueta impressa.\n\nMotivo do cancelamento:');
+  if(mot===null) return; mot=String(mot).trim(); if(!mot){ showToast('Informe o motivo para cancelar.','amber'); return; }
+  try{ await dbRpc('wms_etq_avulsa_cancelar',{p_id:avId,p_motivo:mot}); showToast('Etiqueta '+(a.codigo||'')+' cancelada.','green'); wmsRomAvulsasTela(romId); }
+  catch(e){ showToast(wmsEtqAvErr(e),'red'); }
+}
+async function wmsRomAvulsaMoverModal(romId,avId){
+  var a=(_wmsRomAv[romId]||[]).find(function(x){return x.id===avId;}); if(!a) return;
+  var roms=(await wmsEtqAvulsaRomAbertos(a.company_id,a.cliente_id)).filter(function(r){ return r.id!==romId&&r.movimento!=='entrada'; });
+  if(!roms.length){ showToast('Não há outro romaneio aberto deste depositante. Crie o romaneio da próxima coleta e tente de novo.','amber'); return; }
+  var txt=roms.map(function(r,i){ return (i+1)+' — '+(r.numero||'')+(r.data?' · '+new Date(r.data+'T00:00:00').toLocaleDateString('pt-BR'):'')+(r.transportadora?' · '+r.transportadora:''); }).join('\n');
+  var n=prompt('Passar a etiqueta '+a.codigo+' (pedido '+(a.pedido_numero||'')+') para qual romaneio?\n\n'+txt+'\n\nDigite o número da linha:'); if(n===null) return;
+  var dest=roms[parseInt(n,10)-1]; if(!dest){ showToast('Opção inválida.','amber'); return; }
+  try{ await dbRpc('wms_etq_avulsa_mover',{p_id:avId,p_romaneio:dest.id}); showToast('Etiqueta '+a.codigo+' passou para o romaneio '+dest.numero+'.','green'); wmsRomAvulsasTela(romId); }
+  catch(e){ showToast(wmsEtqAvErr(e),'red'); }
+}
 async function wmsPedDevolverSapModal(id){
   const p=wmsPedidos.find(x=>x.id===id); if(!p) return;
   const b=wmsPedBloqueioExclusao(p); if(b){ showToast('Não dá para devolver: '+b,'amber'); return; }
@@ -48478,6 +48643,7 @@ function wmsPedidoDetalhe(id){
         ${wmsPedBtnExcluir(p)}
         ${wmsPedBtnDevolverSap(p)}
         ${wmsPedBtnEtqReenvio(p)}
+        ${wmsPedBtnEtqAvulsa(p)}
         ${wmsPedBtnCortar(p)}
         ${(p.origem==='sap_b1'&&['cancelado','cancelada','excluido'].includes(p.status))?`<button class="btn btn-sm" onclick="wmsSapReimportar('${p.id}')" title="Traz o pedido de volta do SAP como pedido novo (a lista do SAP é fechada e os lotes desalocados antes)">↻ Reimportar do SAP</button>`:''}
         <button class="btn btn-sm" onclick="wmsCapaPedidosPrint(['${p.id}'])" title="Imprime só a capa (resumo + código de barras) para o checkout">🖨 Capa</button>
@@ -50388,6 +50554,45 @@ async function wmsSepRelExcel(){ var d=wmsSepRelData; if(!d) return;
     var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Itens separados');
     XLSX.writeFile(wb,'itens_separados_'+(d.dep||'wms').replace(/[^A-Za-z0-9]+/g,'_').slice(0,20)+'_'+(d.nums.length?'listas_'+d.nums.slice(0,5).join('-'):d.ini+'_'+d.fim)+'.xlsx');
   }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
+// ═══ v1.0.1491 (CH-0135) · RELATÓRIO DAS ETIQUETAS AVULSAS (auditoria: quem gerou, quem bipou, o que nunca foi bipado). Só leitura.
+var wmsAvRelData=null;
+function wmsAvRelView(){
+  var hoje=new Date(), ini=new Date(hoje.getTime()-30*86400000);
+  return '<div style="max-width:1250px;margin:0 auto;padding:4px">'
+    +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><button class="btn btn-sm" onclick="wmsRelVoltar()">&larr; Relatórios</button><b style="font-size:17px">Etiquetas avulsas (reenvio)</b></div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);margin-bottom:14px">'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Gerada de</div><input type="date" id="wavr-ini" value="'+ecomRelFmtISO(ini)+'"></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">até</div><input type="date" id="wavr-fim" value="'+ecomRelFmtISO(hoje)+'"></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Situação</div><select id="wavr-sit"><option value="">Todas</option><option value="gerada">Geradas e não bipadas</option><option value="bipada">Bipadas</option><option value="cancelada">Canceladas</option></select></div>'
+      +'<button class="btn btn-p btn-sm" onclick="wmsAvRelGerar()">Gerar</button>'
+    +'</div><div id="wavr-res"><div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Defina o período e clique em Gerar.</div></div></div>';
+}
+async function wmsAvRelGerar(){
+  var ini=ge('wavr-ini').value, fim=ge('wavr-fim').value, sit=ge('wavr-sit').value, el=ge('wavr-res');
+  if(!ini||!fim||ini>fim){ showToast('Confira o período','amber'); return; }
+  el.innerHTML='<div style="padding:24px;color:var(--text3)">Buscando…</div>';
+  try{
+    var f='company_id=eq.'+company.id+'&gerada_em=gte.'+encodeURIComponent(new Date(ini+'T00:00:00').toISOString())+'&gerada_em=lte.'+encodeURIComponent(new Date(fim+'T23:59:59.999').toISOString())+(sit?'&status=eq.'+sit:'')+'&select=*';
+    var rows=await dbSelectAll('wms_etiquetas_avulsas',f)||[];
+    rows.sort(function(a,b){ return String(b.gerada_em).localeCompare(String(a.gerada_em))||String(a.codigo).localeCompare(String(b.codigo)); });
+    wmsAvRelData={rows:rows,ini:ini,fim:fim}; wmsAvRelRender();
+  }catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red-text)">Erro: '+esc(e.message||String(e))+'</div>'; }
+}
+function wmsAvRelLinha(a){ var c=(clientes||[]).find(function(x){return x.id===a.cliente_id;})||{}, d=a.dest||{}; if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(_e){ d={}; } }
+  var ev=Array.isArray(a.eventos)?a.eventos:[], reimp=ev.filter(function(x){return x.tipo==='reimpressa';}).length, mov=ev.filter(function(x){return x.tipo==='movida';}).map(function(x){ return (x.de||'')+'→'+(x.para||'')+' ('+(x.por_nome||'')+')'; }).join('; ');
+  return [a.codigo,a.status==='gerada'?'gerada, não bipada':a.status,wmsEtqAvDt(a.gerada_em),a.gerada_por_nome||'',c.nome||'',a.pedido_numero||'',a.nf||'',a.romaneio_numero||'',a.romaneio_filho?'sim':'',a.romaneio_origem_numero||'',a.transportadora||'',a.vol_num+'/'+a.vol_total,d.nome||'',a.conteudo||'',a.motivo||'',wmsEtqAvDt(a.bipada_em),a.bipada_por_nome||'',reimp||'',mov,wmsEtqAvDt(a.cancelada_em),a.cancelada_por_nome||'',a.cancel_motivo||'']; }
+var WMS_AVREL_COLS=['Código','Situação','Gerada em','Gerada por','Depositante','Pedido','NF','Romaneio','Romaneio filho','Pedido saiu no','Transportadora','Volume','Destinatário','Conteúdo','Motivo','Bipada em','Bipada por','Reimpressões','Mudou de romaneio','Cancelada em','Cancelada por','Motivo do cancelamento'];
+function wmsAvRelRender(){ var el=ge('wavr-res'), d=wmsAvRelData; if(!el||!d) return;
+  if(!d.rows.length){ el.innerHTML='<div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Nenhuma etiqueta avulsa no período.</div>'; return; }
+  var nb=d.rows.filter(function(a){return a.status==='gerada';}).length, MAX=1000;
+  el.innerHTML='<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div style="font-size:13px;color:var(--text2)">'+d.rows.length+' etiqueta(s)'+(nb?' · <b style="color:var(--amber-text)">'+nb+' gerada(s) e ainda não bipada(s)</b>':'')+'</div><div style="flex:1"></div><button class="btn btn-sm" onclick="wmsAvRelExcel()">Excel</button></div>'
+    +'<div style="overflow:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:2100px"><thead><tr style="background:var(--bg2);text-align:left">'+WMS_AVREL_COLS.map(function(c){ return '<th style="padding:7px 8px;white-space:nowrap">'+c+'</th>'; }).join('')+'</tr></thead><tbody>'
+    +d.rows.slice(0,MAX).map(function(a){ return '<tr style="border-top:1px solid var(--border)'+(a.status==='gerada'?';background:var(--amber-bg)':'')+'">'+wmsAvRelLinha(a).map(function(v){ return '<td style="padding:6px 8px">'+esc(v)+'</td>'; }).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+}
+async function wmsAvRelExcel(){ var d=wmsAvRelData; if(!d) return;
+  try{ var XLSX=await import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs'), aoa=[WMS_AVREL_COLS].concat(d.rows.map(wmsAvRelLinha));
+    var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Etiquetas avulsas'); XLSX.writeFile(wb,'etiquetas_avulsas_'+d.ini+'_'+d.fim+'.xlsx');
+  }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
 // ═══ v1.0.1479 · KARDEX (WMS) — movimentação fiscal por item, por produto para bater o estoque com o fiscal do cliente
 //  saldo de abertura (tudo antes da data inicial) + entradas (NF de entrada: entradas recebidas, sem as "previstas") − saídas (NF de saída, item a item do XML autorizado do pedido)
 //  pedido expedido sem XML no VERUS entra pelos itens do pedido, marcado "sem XML"; NF com quantidade diferente do pedido sai marcada
@@ -50634,6 +50839,7 @@ function rWmsRelatorios(){
   if(wmsRelView==='litragem') return wmsLitView();   // v1.0.1245
   if(wmsRelView==='saidas') return wmsSaiView();   // v1.0.1327
   if(wmsRelView==='separados') return wmsSepRelView();   // v1.0.1490
+  if(wmsRelView==='avulsas') return wmsAvRelView();   // v1.0.1491
   if(wmsRelView==='mov-fiscal') return wmsMfView();   // v1.0.1479
   if(wmsRelView==='fat-prev') return wmsFatPrevView();   // v1.0.1321
   if(wmsRelView==='track-rg') return wmsTrkView();   // v1.0.1395
@@ -50656,6 +50862,11 @@ function rWmsRelatorios(){
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">📤</div>'
         +'<div style="font-weight:700;font-size:15px">Saída por item</div>'
         +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Quantidade por produto e data, sintético ou por pedido, pelos pedidos importados ou embarcados. Filtro por depositante e OS.</div>'
+        +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
+      +'<div onclick="wmsRelAbrir(\'avulsas\')" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
+        +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">🏷</div>'
+        +'<div style="font-weight:700;font-size:15px">Etiquetas avulsas (reenvio)</div>'
+        +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Quem gerou cada etiqueta avulsa, para qual pedido e romaneio, quem bipou e quando. Mostra as que nunca foram bipadas e as canceladas.</div>'
         +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
       +'<div onclick="wmsRelAbrir(\'separados\');setTimeout(wmsSepRelInit,30)" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">📋</div>'
@@ -60030,6 +60241,7 @@ async function wmsEstornarEmbarque(palletId){
 }
 async function wmsFinalizarEmbarque(){
   const r=wmsRomaneios.find(x=>x.id===wmsEmbRomaneio);if(!r){portClose();return;}
+  { const _avP=await wmsRomAvulsasPend([r.id]); if(_avP.length){ portErr('Não dá para finalizar: '+wmsRomAvulsasPendMsg(_avP)); return; } }   // v1.0.1491 (CH-0135)
   // bloqueio 1: prisma atribuído
   const diag=wmsRomaneioProntoEmbarque(r.id);
   if(!diag.temPrisma && !window._wmsEmbFrac){   // v1.0.1358: fracionado não usa prisma
