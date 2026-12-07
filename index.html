@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1486 | Gerado: 2026-12-06 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1487 | Gerado: 2026-12-07 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1394,6 +1394,7 @@ const TELAS=[
   {id:'wms-entradas',          label:'WMS · Documentos de Entrada',             modulo:'WMS'},
   {id:'wms-romaneios-entrada',  label:'WMS · Romaneios de Entrada',              modulo:'WMS'},
   {id:'wms-pedidos',           label:'WMS · Pedidos',                           modulo:'WMS'},
+  {id:'wms-etiqueta-reenvio',  label:'WMS · Pedidos · Etiqueta nova dos Correios para reenvio (criar = gerar)', modulo:'WMS'},
   {id:'wms-integracoes',       label:'WMS · Integrações (SAP)',                 modulo:'WMS'},
   {id:'wms-importar-pedidos',  label:'WMS · Importar Pedidos',                  modulo:'WMS'},
   {id:'wms-separacao',         label:'WMS · Separação (editar = concluir · excluir = excluir listas)', modulo:'WMS'},
@@ -1854,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1486';
+const APP_VERSION='v1.0.1487';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -48170,6 +48171,83 @@ function wmsPedBtnDevolverSap(p){
   return b?`<button class="btn btn-sm" disabled title="${ecomEsc('Não dá para devolver: '+b)}">↩ Devolver ao SAP para ajuste</button>`
           :`<button class="btn btn-sm" onclick="wmsPedDevolverSapModal('${p.id}')" title="Desfaz a separação aqui e devolve o pedido para Aberto no SAP, para o cliente corrigir (IE, quantidade, item). Depois da correção o pedido volta sozinho.">↩ Devolver ao SAP para ajuste</button>`;
 }
+// v1.0.1487 (CH-0135, Biobalance) · ETIQUETA NOVA DOS CORREIOS PARA REENVIO — pedido que já embarcou pelos Correios e precisa de um
+//   segundo volume (faltou unidade na caixa): a etiqueta antiga já foi postada e os Correios não bipam de novo. Aqui sai uma pré-postagem
+//   NOVA (rastreio novo) para o mesmo pedido e a mesma nota. Não mexe em estoque, separação, nota nem romaneio: só grava o rastreio no pedido
+//   e guarda o anterior em parametros.correios_reenvios. Cada geração é uma postagem cobrada no contrato do depositante, por isso é função
+//   restrita: admin, ou quem tiver "criar" na tela wms-etiqueta-reenvio (Admin › Usuários › Permissões). Nenhum perfil nasce com ela.
+function wmsEtqReenvioPode(){ return podeFazer('wms-etiqueta-reenvio','pode_criar',[]); }
+function wmsEtqReenvioPar(p){ var par=(p&&p.parametros)||{}; if(typeof par==='string'){ try{ par=JSON.parse(par); }catch(_e){ par={}; } } return par||{}; }
+function wmsPedBtnEtqReenvio(p){
+  if(!p||['embarcado','expedido'].indexOf(String(p.status||''))<0||!wmsEtqReenvioPode()) return '';
+  if(typeof wmsCxUsaCorreios!=='function'||!wmsCxUsaCorreios(p)) return '';
+  var c=wmsEtqReenvioPar(p).correios; if(!(c&&c.id)) return '';
+  return `<button class="btn btn-sm" onclick="wmsEtqReenvioModal('${p.id}')" title="Pedido já postado que precisa de outro volume: gera uma etiqueta nova dos Correios (rastreio novo), sem mexer em estoque nem na nota">🏷 Etiqueta nova (reenvio)</button>`;
+}
+async function wmsEtqReenvioLer(id){ var r=await dbSelect('wms_pedidos','id=eq.'+id+'&select=id,numero_pedido,cliente_id,status,transportadora,parametros'); return (r&&r[0])||null; }
+async function wmsEtqReenvioModal(id){
+  if(!wmsEtqReenvioPode()){ showToast('Sem permissão para gerar etiqueta de reenvio.','amber'); return; }
+  var p=null; try{ p=await wmsEtqReenvioLer(id); }catch(_e){}
+  if(!p){ showToast('Pedido não encontrado.','amber'); return; }
+  var par=wmsEtqReenvioPar(p), c=par.correios||{}, ant=Array.isArray(par.correios_reenvios)?par.correios_reenvios:[];
+  if(!c.id){ showToast('Este pedido não tem etiqueta dos Correios.','amber'); return; }
+  var hist=ant.length?'<div style="font-size:12px;color:var(--text2);margin-top:8px">Rastreios anteriores deste pedido: '+ant.map(function(a){ return '<b>'+ecomEsc(a.objeto||'?')+'</b>'; }).join(', ')+'</div>':'';
+  var reimp=ant.length?'<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:12px">A etiqueta atual (<b>'+ecomEsc(c.objeto||'')+'</b>) já é de reenvio. Se ela só não saiu da impressora, não gere outra: <button class="btn btn-sm" onclick="wmsEtqReenvioImprimir(\''+p.id+'\')">🖨 Imprimir de novo a etiqueta atual</button></div>':'';
+  portModal('Etiqueta nova dos Correios (reenvio) · '+ecomEsc(p.numero_pedido||''),
+    '<div style="font-size:13px;line-height:1.5">Rastreio atual: <b>'+ecomEsc(c.objeto||'—')+'</b> ('+ecomEsc(c.servico||'')+').<br>'
+    +'O VERUS vai pedir aos Correios uma <b>etiqueta nova, com rastreio novo</b>, para o mesmo pedido e a mesma nota. Estoque, separação e nota não mudam.<br>'
+    +'<b>Atenção:</b> é uma postagem nova, cobrada no contrato do cliente, e sai com o peso e o conteúdo do pedido inteiro.</div>'+hist
+    +'<label class="fl" style="margin-top:10px">Motivo do reenvio</label><textarea class="fi" id="wms-etq-reenvio-motivo" rows="2" placeholder="ex.: faltaram 3 unidades na caixa, reenvio do complemento"></textarea>'+reimp,
+    "wmsEtqReenvioGerar('"+p.id+"')",{saveLabel:'Gerar etiqueta nova'});
+}
+var _wmsEtqReenvioBusy=false;
+async function wmsEtqReenvioGerar(id){
+  if(_wmsEtqReenvioBusy) return;
+  if(!wmsEtqReenvioPode()){ portErr('Sem permissão para gerar etiqueta de reenvio.'); return; }
+  var motivo=String((ge('wms-etq-reenvio-motivo')||{}).value||'').trim();
+  if(!motivo){ portErr('Diga o motivo do reenvio.'); return; }
+  _wmsEtqReenvioBusy=true; portSaving();
+  try{
+    var p=await wmsEtqReenvioLer(id); if(!p) throw new Error('pedido não encontrado');
+    var par0=wmsEtqReenvioPar(p), velho=par0.correios||{};
+    if(!velho.id) throw new Error('este pedido não tem etiqueta dos Correios');
+    if(['embarcado','expedido'].indexOf(String(p.status||''))<0) throw new Error('o pedido ainda não embarcou: reimprima a etiqueta na bancada');
+    var a=await wmsCxFn({acao:'prepostar',cliente_id:p.cliente_id,pedido_id:p.id,refazer:true});
+    var pend=(a&&a.pendencias&&a.pendencias.length)?a.pendencias.join(' · '):'';
+    if(!a||a.ok!==true) throw new Error('os Correios não criaram a etiqueta nova: '+(pend||(a&&a.erro)||'sem resposta'));
+    if(a.simulacao) throw new Error('Correios em modo de simulação neste depositante');
+    var novo=a.correios||{};
+    if(a.ja||!novo.objeto||String(novo.id)===String(velho.id)) throw new Error('os Correios devolveram a mesma etiqueta ('+(velho.objeto||'')+'); nada foi gerado');
+    // guarda o rastreio anterior no pedido (relê: a função acabou de gravar o novo)
+    try{
+      var cur=await wmsEtqReenvioLer(id), par=wmsEtqReenvioPar(cur), lista=Array.isArray(par.correios_reenvios)?par.correios_reenvios.slice():[];
+      lista.push(Object.assign({},velho,{substituida_em:new Date().toISOString(),por:(profile&&profile.full_name)||(cu&&cu.email)||'',motivo:motivo.slice(0,300),nova:novo.objeto}));
+      par=Object.assign({},par,{correios_reenvios:lista}); await dbUpdate('wms_pedidos',id,{parametros:par});
+      var loc=(wmsPedidos||[]).find(function(x){return x.id===id;}); if(loc) loc.parametros=par;
+    }catch(e){ console.warn('[etiqueta reenvio] histórico',e); }
+    try{ await dbInsert('wms_pedido_docs',{company_id:company?.id,cliente_id:p.cliente_id,pedido_id:p.id,tipo:'etiqueta',rastreio:novo.objeto,numero:String(novo.servico||''),origem:'correios'}); }catch(_e){}
+    var b=await wmsCxFn({acao:'rotulo',cliente_id:p.cliente_id,pedido_id:p.id});
+    portClose();
+    if(!b||b.ok!==true||!b.pdf_base64){ alert('Etiqueta nova criada nos Correios: '+novo.objeto+'.\n\nMas a impressão não veio ('+((b&&b.erro)||'sem resposta')+').\nNÃO gere outra: abra o pedido de novo, clique em "Etiqueta nova (reenvio)" e use "Imprimir de novo a etiqueta atual".'); return; }
+    wmsEtqReenvioPrint(b.pdf_base64);
+    showToast('Etiqueta nova do pedido '+(p.numero_pedido||'')+': '+novo.objeto+' (a anterior era '+(velho.objeto||'?')+').','green');
+  }catch(e){ portErr(String(e&&e.message||e)); }
+  finally{ _wmsEtqReenvioBusy=false; }
+}
+async function wmsEtqReenvioImprimir(id){
+  if(_wmsEtqReenvioBusy) return; _wmsEtqReenvioBusy=true;
+  try{
+    var p=await wmsEtqReenvioLer(id); if(!p) throw new Error('pedido não encontrado');
+    var b=await wmsCxFn({acao:'rotulo',cliente_id:p.cliente_id,pedido_id:p.id});
+    if(!b||b.ok!==true||!b.pdf_base64) throw new Error((b&&b.erro)||'os Correios não responderam');
+    portClose(); wmsEtqReenvioPrint(b.pdf_base64);
+  }catch(e){ portErr('A etiqueta não veio: '+String(e&&e.message||e)); }
+  finally{ _wmsEtqReenvioBusy=false; }
+}
+function wmsEtqReenvioPrint(b64){
+  var dados=[{type:'pixel',format:'pdf',flavor:'base64',data:b64,options:{pageWidth:100,pageHeight:150,units:'mm',scaleContent:true}}];
+  wmsCxQz(dados,100,150).then(function(ok){ if(!ok) wmsCxPdfPrintDialogo(b64); }).catch(function(){ wmsCxPdfPrintDialogo(b64); });
+}
 async function wmsPedDevolverSapModal(id){
   const p=wmsPedidos.find(x=>x.id===id); if(!p) return;
   const b=wmsPedBloqueioExclusao(p); if(b){ showToast('Não dá para devolver: '+b,'amber'); return; }
@@ -48395,6 +48473,7 @@ function wmsPedidoDetalhe(id){
         <button class="btn btn-sm" onclick="wmsTrackModal('${p.id}')">🔍 Rastreabilidade</button>
         ${wmsPedBtnExcluir(p)}
         ${wmsPedBtnDevolverSap(p)}
+        ${wmsPedBtnEtqReenvio(p)}
         ${wmsPedBtnCortar(p)}
         ${(p.origem==='sap_b1'&&['cancelado','cancelada','excluido'].includes(p.status))?`<button class="btn btn-sm" onclick="wmsSapReimportar('${p.id}')" title="Traz o pedido de volta do SAP como pedido novo (a lista do SAP é fechada e os lotes desalocados antes)">↻ Reimportar do SAP</button>`:''}
         <button class="btn btn-sm" onclick="wmsCapaPedidosPrint(['${p.id}'])" title="Imprime só a capa (resumo + código de barras) para o checkout">🖨 Capa</button>
