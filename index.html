@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1489 | Gerado: 2026-12-07 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1490 | Gerado: 2026-12-07 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1489';
+const APP_VERSION='v1.0.1490';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -50295,6 +50295,99 @@ async function wmsSaiExcel(){ var d=wmsSaiData; if(!d) return;
     var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Saída por item');
     XLSX.writeFile(wb,'saida_por_item_'+(d.dep||'wms').replace(/[^A-Za-z0-9]+/g,'_').slice(0,20)+'_'+d.ini+'_'+d.fim+'.xlsx');
   }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
+// ═══ v1.0.1490 · ITENS SEPARADOS POR LISTA (WMS) — CH-0132 (Biobalance): o que já foi separado, filtrando pela lista gerada (data ou número)
+//  "separado" = tarefa da lista concluída pelo separador (qtd_separada); não depende de o pedido estar conferido ou embarcado. Só leitura.
+var wmsSepRelData=null;
+function wmsSepRelView(){
+  var hoje=new Date();
+  return '<div style="max-width:1150px;margin:0 auto;padding:4px">'
+    +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><button class="btn btn-sm" onclick="wmsRelVoltar()">&larr; Relatórios</button><b style="font-size:17px">Itens separados por lista</b></div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);margin-bottom:14px">'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Depositante</div><select id="wsep-dep" style="min-width:200px"><option value="">carregando…</option></select></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Lista gerada de</div><input type="date" id="wsep-ini" value="'+ecomRelFmtISO(hoje)+'"></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">até</div><input type="date" id="wsep-fim" value="'+ecomRelFmtISO(hoje)+'"></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px"><b>Nº da lista</b> (uma ou várias)</div><input id="wsep-lista" placeholder="ex.: 2850, 2854" style="width:150px"></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Tipo</div><select id="wsep-tipo"><option value="analitico">Por lista e produto</option><option value="sintetico">Total por produto</option></select></div>'
+      +'<div><div style="font-size:11px;color:var(--text3);margin-bottom:3px">Mostrar</div><select id="wsep-sit"><option value="separado">Só o que já foi separado</option><option value="tudo">Tudo (inclui o que falta separar)</option></select></div>'
+      +'<button class="btn btn-p btn-sm" onclick="wmsSepRelGerar()">Gerar</button>'
+    +'</div><div id="wsep-res"><div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Escolha o depositante e o período em que as listas foram geradas (ou digite o número da lista) e clique em Gerar.</div></div></div>';
+}
+function wmsSepRelInit(){ var el=ge('wsep-dep'); if(!el) return;
+  var ids={}; (wmsPedidos||[]).forEach(function(p){ if(p.cliente_id) ids[p.cliente_id]=1; });
+  var L=(clientes||[]).filter(function(c){ return ids[c.id]; }).sort(function(a,b){ return String(a.nome).localeCompare(String(b.nome)); });
+  var ant=''; try{ ant=localStorage.getItem('wsep_dep')||''; }catch(_e){}
+  el.innerHTML=L.map(function(c){ return '<option value="'+c.id+'"'+(c.id===ant?' selected':'')+'>'+esc(c.nome||'')+'</option>'; }).join('')||'<option value="">nenhum depositante</option>'; }
+function wmsSepRelDt(iso){ if(!iso) return ''; var d=new Date(iso); if(isNaN(d)) return ''; return d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+function wmsSepRelNum(l){ var m=String(l||'').match(/(\d+)/); return m?parseInt(m[1],10):null; }
+async function wmsSepRelGerar(){
+  var dep=ge('wsep-dep').value, ini=ge('wsep-ini').value, fim=ge('wsep-fim').value, tipo=ge('wsep-tipo').value, sit=ge('wsep-sit').value, lTxt=ge('wsep-lista').value, el=ge('wsep-res');
+  if(!dep){ showToast('Escolha o depositante','amber'); return; }
+  try{ localStorage.setItem('wsep_dep',dep); }catch(_e){}
+  var nums=String(lTxt||'').split(/[^0-9]+/).filter(Boolean).map(function(n){ return parseInt(n,10); });
+  if(!nums.length&&(!ini||!fim)){ showToast('Informe o período ou o número da lista','amber'); return; }
+  if(!nums.length&&ini>fim){ showToast('A data inicial está depois da final','amber'); return; }
+  el.innerHTML='<div style="padding:24px;color:var(--text3)">Buscando as listas…</div>';
+  try{
+    var f='company_id=eq.'+company.id+'&cliente_id=eq.'+dep+'&select=id,numero_lista,status,created_at';
+    if(!nums.length) f+='&created_at=gte.'+encodeURIComponent(new Date(ini+'T00:00:00').toISOString())+'&created_at=lte.'+encodeURIComponent(new Date(fim+'T23:59:59.999').toISOString());   // dia no horário do computador
+    var listas=await dbSelectAll('wms_listas_separacao',f)||[];
+    if(nums.length) listas=listas.filter(function(l){ return nums.indexOf(wmsSepRelNum(l.numero_lista))>=0; });   // o número da lista passa por cima do período
+    var porLista={}; listas.forEach(function(l){ porLista[l.id]=l; });
+    var lids=listas.map(function(l){ return l.id; }), tar=[];
+    for(var k=0;k<lids.length;k+=80){ tar=tar.concat(await dbSelectAll('wms_tarefas_separacao','lista_id=in.('+lids.slice(k,k+80).join(',')+')&select=id,lista_id,pedido_id,sku,descricao,quantidade,qtd_separada,status,concluido_em,separador_nome,separador_informado_nome')||[]); }
+    var pedNum={}; (wmsPedidos||[]).forEach(function(p){ pedNum[p.id]=p.numero_curto||p.numero_pedido||''; });
+    var faltam=Array.from(new Set(tar.map(function(t){ return t.pedido_id; }).filter(function(id){ return id&&pedNum[id]===undefined; })));
+    for(var k2=0;k2<faltam.length;k2+=150){ ((await dbSelect('wms_pedidos','id=in.('+faltam.slice(k2,k2+150).join(',')+')&select=id,numero_pedido,numero_curto'))||[]).forEach(function(p){ pedNum[p.id]=p.numero_curto||p.numero_pedido||''; }); }
+    var ana={}, ordA=[], sin={}, ordS=[];
+    tar.forEach(function(t){
+      var st=String(t.status||''); if(st==='cancelada'||st==='cancelado') return;
+      var l=porLista[t.lista_id]||{}, sku=String(t.sku||'').trim(); if(!sku) return;
+      var ped=Number(t.quantidade)||0, sep=st==='concluida'?(Number(t.qtd_separada)||0):0;
+      var ka=t.lista_id+'|'+(t.pedido_id||'')+'|'+sku.toUpperCase();
+      if(!ana[ka]){ ana[ka]={lista:l.numero_lista||'',data:l.created_at||'',pedido:pedNum[t.pedido_id]||'',sku:sku,descricao:String(t.descricao||'').trim(),pedida:0,separada:0,sepEm:'',sepPor:''}; ordA.push(ka); }
+      var a=ana[ka]; a.pedida+=ped; a.separada+=sep;
+      if(st==='concluida'){ if(String(t.concluido_em||'')>a.sepEm) a.sepEm=String(t.concluido_em||''); var quem=t.separador_informado_nome||t.separador_nome||''; if(quem&&a.sepPor.indexOf(quem)<0) a.sepPor=a.sepPor?a.sepPor+', '+quem:quem; }
+      var ks=sku.toUpperCase();
+      if(!sin[ks]){ sin[ks]={sku:sku,descricao:String(t.descricao||'').trim(),pedida:0,separada:0,listas:{}}; ordS.push(ks); }
+      sin[ks].pedida+=ped; sin[ks].separada+=sep; if(sep>0||sit==='tudo') sin[ks].listas[t.lista_id]=1;
+    });
+    var rowsA=ordA.map(function(k){ return ana[k]; }), rowsS=ordS.map(function(k){ var x=sin[k]; x.nlistas=Object.keys(x.listas).length; return x; });
+    if(sit==='separado'){ rowsA=rowsA.filter(function(r){ return r.separada>0; }); rowsS=rowsS.filter(function(r){ return r.separada>0; }); }
+    rowsA.sort(function(a,b){ return a.data<b.data?-1:a.data>b.data?1:(String(a.lista).localeCompare(String(b.lista))||a.sku.localeCompare(b.sku)); });
+    rowsS.sort(function(a,b){ return b.separada-a.separada||a.sku.localeCompare(b.sku); });
+    var totP=0, totS=0; rowsS.forEach(function(r){ totP+=r.pedida; totS+=r.separada; });
+    var depNome=((clientes||[]).find(function(c){return c.id===dep;})||{}).nome||'';
+    wmsSepRelData={ana:rowsA,sin:rowsS,totP:totP,totS:totS,nlistas:listas.length,tipo:tipo,sit:sit,ini:ini,fim:fim,nums:nums,dep:depNome};
+    wmsSepRelRender();
+  }catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red-text)">Erro: '+esc(e.message||String(e))+'</div>'; }
+}
+function wmsSepRelRender(){ var el=ge('wsep-res'), d=wmsSepRelData; if(!el||!d) return;
+  var onde=d.nums.length?('lista(s) '+d.nums.join(', ')):'período';
+  if(!d.nlistas){ el.innerHTML='<div class="empty" style="padding:30px;text-align:center;color:var(--text3)">Nenhuma lista de separação deste depositante '+(d.nums.length?'com esse número.':'gerada no período.')+'</div>'; return; }
+  var rows=d.tipo==='sintetico'?d.sin:d.ana;
+  if(!rows.length){ el.innerHTML='<div class="empty" style="padding:30px;text-align:center;color:var(--text3)">'+d.nlistas+' lista(s) encontrada(s), mas nada foi separado ainda. Troque "Mostrar" para "Tudo" para ver o que falta.</div>'; return; }
+  var n=function(v){ return Number(v||0).toLocaleString('pt-BR'); }, th='padding:7px 8px', td='padding:6px 8px', MAX=1500, vis=rows.slice(0,MAX), body;
+  var falta=function(r){ var x=r.pedida-r.separada; return x>0?'<span style="color:var(--red-text);font-weight:700">'+n(x)+'</span>':'<span style="color:var(--text3)">·</span>'; };
+  if(d.tipo==='sintetico'){
+    body='<table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px"><thead><tr style="background:var(--bg2);text-align:left"><th style="'+th+'">SKU</th><th style="'+th+'">Produto</th><th style="'+th+';text-align:right">Listas</th><th style="'+th+';text-align:right">Qtd pedida</th><th style="'+th+';text-align:right">Qtd separada</th><th style="'+th+';text-align:right">Falta</th></tr></thead><tbody>'
+      +vis.map(function(r){ return '<tr style="border-top:1px solid var(--border)"><td style="'+td+'"><b style="font-family:monospace">'+esc(r.sku)+'</b></td><td style="'+td+'">'+esc(r.descricao)+'</td><td style="'+td+';text-align:right">'+n(r.nlistas)+'</td><td style="'+td+';text-align:right">'+n(r.pedida)+'</td><td style="'+td+';text-align:right;font-weight:700">'+n(r.separada)+'</td><td style="'+td+';text-align:right">'+falta(r)+'</td></tr>'; }).join('')
+      +'</tbody><tfoot><tr style="border-top:2px solid var(--accent);font-weight:800"><td style="'+td+'" colspan="3">TOTAL</td><td style="'+td+';text-align:right">'+n(d.totP)+'</td><td style="'+td+';text-align:right">'+n(d.totS)+'</td><td style="'+td+';text-align:right">'+(d.totP-d.totS>0?n(d.totP-d.totS):'·')+'</td></tr></tfoot></table>';
+  } else {
+    body='<table style="width:100%;border-collapse:collapse;font-size:12px;min-width:900px"><thead><tr style="background:var(--bg2);text-align:left"><th style="'+th+'">Lista</th><th style="'+th+'">Gerada em</th><th style="'+th+'">Pedido</th><th style="'+th+'">SKU</th><th style="'+th+'">Produto</th><th style="'+th+';text-align:right">Qtd pedida</th><th style="'+th+';text-align:right">Qtd separada</th><th style="'+th+';text-align:right">Falta</th><th style="'+th+'">Separado em</th><th style="'+th+'">Separador</th></tr></thead><tbody>'
+      +vis.map(function(r){ return '<tr style="border-top:1px solid var(--border)"><td style="'+td+';white-space:nowrap">'+esc(r.lista)+'</td><td style="'+td+';white-space:nowrap">'+wmsSepRelDt(r.data)+'</td><td style="'+td+'">'+esc(r.pedido)+'</td><td style="'+td+'"><b style="font-family:monospace">'+esc(r.sku)+'</b></td><td style="'+td+'">'+esc(r.descricao)+'</td><td style="'+td+';text-align:right">'+n(r.pedida)+'</td><td style="'+td+';text-align:right;font-weight:700">'+n(r.separada)+'</td><td style="'+td+';text-align:right">'+falta(r)+'</td><td style="'+td+';white-space:nowrap">'+wmsSepRelDt(r.sepEm)+'</td><td style="'+td+'">'+esc(r.sepPor)+'</td></tr>'; }).join('')
+      +'</tbody><tfoot><tr style="border-top:2px solid var(--accent);font-weight:800"><td style="'+td+'" colspan="5">TOTAL</td><td style="'+td+';text-align:right">'+n(d.totP)+'</td><td style="'+td+';text-align:right">'+n(d.totS)+'</td><td style="'+td+';text-align:right">'+(d.totP-d.totS>0?n(d.totP-d.totS):'·')+'</td><td colspan="2"></td></tr></tfoot></table>';
+  }
+  el.innerHTML='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px"><div style="font-size:13px;color:var(--text2)"><b>'+esc(d.dep)+'</b> · '+d.nlistas+' lista(s) no '+onde+' · <b>'+n(d.totS)+'</b> unidade(s) separada(s)'+(d.sit==='tudo'?' de '+n(d.totP)+' pedida(s)':'')+' · '+rows.length+' linha(s)</div><div style="flex:1"></div><button class="btn btn-sm" onclick="wmsSepRelExcel()">Excel</button></div>'
+    +(rows.length>MAX?'<div style="font-size:12px;color:var(--amber-text,#b45309);margin-bottom:8px">Mostrando as primeiras '+MAX+' linhas na tela. O Excel traz todas.</div>':'')
+    +'<div style="overflow:auto;border:1px solid var(--border);border-radius:10px">'+body+'</div>';
+}
+async function wmsSepRelExcel(){ var d=wmsSepRelData; if(!d) return;
+  try{ var XLSX=await import('https://cdn.sheetjs.com/xlsx-0.20.1/package/xlsx.mjs'), aoa;
+    if(d.tipo==='sintetico'){ aoa=[['SKU','Produto','Listas','Qtd pedida','Qtd separada','Falta']].concat(d.sin.map(function(r){ return [r.sku,r.descricao,r.nlistas,r.pedida,r.separada,Math.max(r.pedida-r.separada,0)]; })); aoa.push(['TOTAL','','',d.totP,d.totS,Math.max(d.totP-d.totS,0)]); }
+    else { aoa=[['Lista','Gerada em','Pedido','SKU','Produto','Qtd pedida','Qtd separada','Falta','Separado em','Separador']].concat(d.ana.map(function(r){ return [r.lista,wmsSepRelDt(r.data),r.pedido,r.sku,r.descricao,r.pedida,r.separada,Math.max(r.pedida-r.separada,0),wmsSepRelDt(r.sepEm),r.sepPor]; })); aoa.push(['TOTAL','','','','',d.totP,d.totS,Math.max(d.totP-d.totS,0),'','']); }
+    var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Itens separados');
+    XLSX.writeFile(wb,'itens_separados_'+(d.dep||'wms').replace(/[^A-Za-z0-9]+/g,'_').slice(0,20)+'_'+(d.nums.length?'listas_'+d.nums.slice(0,5).join('-'):d.ini+'_'+d.fim)+'.xlsx');
+  }catch(e){ showToast('Não consegui gerar o Excel: '+(e.message||e),'red'); } }
 // ═══ v1.0.1479 · KARDEX (WMS) — movimentação fiscal por item, por produto para bater o estoque com o fiscal do cliente
 //  saldo de abertura (tudo antes da data inicial) + entradas (NF de entrada: entradas recebidas, sem as "previstas") − saídas (NF de saída, item a item do XML autorizado do pedido)
 //  pedido expedido sem XML no VERUS entra pelos itens do pedido, marcado "sem XML"; NF com quantidade diferente do pedido sai marcada
@@ -50540,6 +50633,7 @@ function rWmsRelatorios(){
   if(wmsRelView==='filas-intg') return wmsFilasIntgView();   // v1.0.1216
   if(wmsRelView==='litragem') return wmsLitView();   // v1.0.1245
   if(wmsRelView==='saidas') return wmsSaiView();   // v1.0.1327
+  if(wmsRelView==='separados') return wmsSepRelView();   // v1.0.1490
   if(wmsRelView==='mov-fiscal') return wmsMfView();   // v1.0.1479
   if(wmsRelView==='fat-prev') return wmsFatPrevView();   // v1.0.1321
   if(wmsRelView==='track-rg') return wmsTrkView();   // v1.0.1395
@@ -50562,6 +50656,11 @@ function rWmsRelatorios(){
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">📤</div>'
         +'<div style="font-weight:700;font-size:15px">Saída por item</div>'
         +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Quantidade por produto e data, sintético ou por pedido, pelos pedidos importados ou embarcados. Filtro por depositante e OS.</div>'
+        +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
+      +'<div onclick="wmsRelAbrir(\'separados\');setTimeout(wmsSepRelInit,30)" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
+        +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">📋</div>'
+        +'<div style="font-weight:700;font-size:15px">Itens separados por lista</div>'
+        +'<div style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4">Produtos e quantidades já separados, pela lista de separação gerada (data ou número). Por lista ou total por produto, com Excel.</div>'
         +'<div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--accent)">Abrir &rarr;</div></div>'
       +'<div onclick="wmsRelAbrir(\'mov-fiscal\');setTimeout(wmsMfInit,30)" style="border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;background:var(--bg)" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">'
         +'<div style="width:38px;height:38px;border-radius:10px;background:var(--bg2);display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px">🧾</div>'
