@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1498 | Gerado: 2026-12-08 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1499 | Gerado: 2026-12-08 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1498';
+const APP_VERSION='v1.0.1499';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -50915,11 +50915,22 @@ function wmsCorView(){
   +'</div>';
 }
 function wmsCorLer(){ ['ini','fim','dep','contrato','cartao'].forEach(function(k){ var el=ge('cor-'+k); if(el) _cor[k]=el.value; }); }
+// v1.0.1499 (CH-0141): dos romaneios sem transportadora, fica só o que tem pedido e todos os pedidos com transportadora dos Correios; os demais seguem como antes
+function wmsCorFiltrarSemTransp(rs,peds){
+  return (rs||[]).filter(function(r){ if(!r._semTr) return true;
+    var ps=(peds||[]).filter(function(p){return p.romaneio_id===r.id;});
+    return ps.length>0&&ps.every(function(p){return /correios/i.test(String(p.transportadora||''));}); })
+    .sort(function(a,b){ return String(a.numero||'').localeCompare(String(b.numero||'')); });
+}
 async function wmsCorBuscar(){
   wmsCorLer(); var cid=company&&company.id; if(!cid) return;
   try{
     var rs=(await dbSelect('wms_romaneios','company_id=eq.'+cid+'&transportadora=ilike.*correios*&data=gte.'+_cor.ini+'&data=lte.'+_cor.fim+'&order=numero.asc&select=id,numero,data,status,cliente_id,depositante_id'))||[];
-    var peds=rs.length?await wmsSelIn('wms_pedidos','romaneio_id',rs.map(function(r){return r.id;}),'select=id,romaneio_id,cliente_id'):[];
+    // v1.0.1499 (CH-0141): romaneio gerado sem transportadora (pela seleção de pedidos) também entra, desde que todos os pedidos dele sejam dos Correios
+    var semTr=[]; try{ semTr=(await dbSelect('wms_romaneios','company_id=eq.'+cid+'&transportadora=is.null&data=gte.'+_cor.ini+'&data=lte.'+_cor.fim+'&order=numero.asc&select=id,numero,data,status,cliente_id,depositante_id'))||[]; }catch(_e){ semTr=[]; }
+    semTr.forEach(function(r){ r._semTr=true; }); rs=rs.concat(semTr);
+    var peds=rs.length?await wmsSelIn('wms_pedidos','romaneio_id',rs.map(function(r){return r.id;}),'select=id,romaneio_id,cliente_id,transportadora'):[];
+    rs=wmsCorFiltrarSemTransp(rs,peds);
     rs.forEach(function(r){ var ps=peds.filter(function(p){return p.romaneio_id===r.id;}); r._n=ps.length; var cl=ps.length?ps[0].cliente_id:(r.cliente_id||r.depositante_id); r._dep=cl; var c=(clientes||[]).find(function(x){return x.id===cl;}); r._cli=c?c.nome:''; });
     if(_cor.dep) rs=rs.filter(function(r){return r._dep===_cor.dep;});
     _cor.roms=rs; _cor.sel={}; rs.forEach(function(r){ if(r._n) _cor.sel[r.id]=true; }); _cor.buscou=true;
