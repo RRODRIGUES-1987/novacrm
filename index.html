@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1499 | Gerado: 2026-12-08 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1500 | Gerado: 2026-12-08 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1499';
+const APP_VERSION='v1.0.1500';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -52982,6 +52982,14 @@ async function wiCarregar(){
       var pids=fl.map(function(x){return x.pedido_verus_id;}).filter(Boolean), pm={};
       for(var i=0;i<pids.length;i+=150){ ((await dbSelect('wms_pedidos','id=in.('+pids.slice(i,i+150).join(',')+')&select=id,status,numero_curto,updated_at'))||[]).forEach(function(x){pm[x.id]=x;}); }   // v1.0.1235: updated_at = quando mudou de etapa no WMS
       _wi.peds=pm;
+      // v1.0.1500 (CH-0142): pedidos com a lista já liberada no SAP e ainda sem nota — lê os itens e as caixas da bancada só para dizer o que falta (só leitura)
+      _wi.sn={};
+      try{ var _snI=fl.filter(function(x){ var _pl=x.payload||{}, _w=pm[x.pedido_verus_id]; return !!(_w&&_pl.picklist_separado_em&&!_pl.nota_docentry&&['em_separacao','separado','conferido'].indexOf(_w.status)>=0); }).map(function(x){return x.pedido_verus_id;}).slice(0,150);
+        if(_snI.length){
+          ((await dbSelect('wms_pedido_itens','pedido_id=in.('+_snI.join(',')+')&select=pedido_id,descricao'))||[]).forEach(function(it){ (_wi.sn[it.pedido_id]=_wi.sn[it.pedido_id]||{descs:[],cx:0}).descs.push(String(it.descricao||'')); });
+          ((await dbSelect('wms_pedidos','id=in.('+_snI.join(',')+')&select=id,parametros'))||[]).forEach(function(w){ var pr=w.parametros||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } (_wi.sn[w.id]=_wi.sn[w.id]||{descs:[],cx:0}).cx=parseInt((pr||{}).caixas_bancada,10)||0; });
+        }
+      }catch(_e){ _wi.sn={}; }
       _wi.logs=await dbSelect('intg_logs','integracao_id=in.('+ids.join(',')+')&order=created_at.desc&limit=40')||[];
     } else { _wi.fila=[]; _wi.logs=[]; }
     _wi.erro=null;
@@ -53064,7 +53072,7 @@ async function wiLog(id){
 }
 // ═══ v1.0.1216 · WMS → Relatórios → Filas da integração (mesmo modelo do e-commerce, com filtro de depositante) ═══
 var _wf={dep:'todos',auto:false,timer:null};
-var WF_PRAZO={recebido:20,separacao_sem_picking:10,separado_sem_confirma:15};
+var WF_PRAZO={recebido:20,separacao_sem_picking:10,separado_sem_confirma:15,sem_nota:15};
 function wfLinhas(){
   var L=(_wi.fila||[]).slice();
   if(_wf.dep!=='todos'){ var ids=(_wi.integ||[]).filter(function(g){return (g.config||{}).cliente_id===_wf.dep;}).map(function(g){return g.id;}); L=L.filter(function(r){return ids.indexOf(r.integracao_id)>=0;}); }
@@ -53087,7 +53095,22 @@ function wfClassifica(r){
   if(e==='separacao'||e==='separado'){ desde=_dw; min=Math.round((Date.now()-new Date(desde).getTime())/60000); }
   if(e==='separacao'&&!pl.picklist) return {grupo:'disparo',reg:'lista gerada no VERUS · picking ainda não criado no SAP',regra:'criação do picking',prazo:WF_PRAZO.separacao_sem_picking,desde:desde,min:min};
   if(e==='separado') return {grupo:'disparo',reg:'separado no WMS · picking não confirmado no SAP',regra:'confirmação do picking',prazo:WF_PRAZO.separado_sem_confirma,desde:desde,min:min};
+  // v1.0.1500 (CH-0142): lista liberada no SAP e pedido ainda sem nota — antes não aparecia em quadro nenhum
+  if((e==='separacao'||e==='retorno')&&pl.picklist_separado_em&&!pl.nota_docentry){ var _sn=wfSemNota(r,_w), _ds=pl.picklist_separado_em;
+    return {grupo:'semnota',motivo:_sn.falta,quem:_sn.quem,auto:_sn.auto,prazo:WF_PRAZO.sem_nota,desde:_ds,min:Math.max(0,Math.round((Date.now()-new Date(_ds).getTime())/60000))}; }
   return {grupo:'outro'};
+}
+// v1.0.1500 (CH-0142): o que falta para a nota sair (mesmas regras do faturamento automático; só leitura)
+function wfSemNota(r,w){
+  var g=(_wi.integ||[]).find(function(x){return x.id===r.integracao_id;})||{}, cfg=g.config||{}, pfx=String(cfg.nf_amostra_prefixo||'').trim().toUpperCase();
+  var c=(clientes||[]).find(function(x){return x.id===cfg.cliente_id;})||{}, pr=c.parametros||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } pr=pr||{};
+  var s=(_wi.sn||{})[r.pedido_verus_id]||{descs:[],cx:0}, st=(w||{}).status||'';
+  var am=!!pfx&&pr.amostra_fecha_bancada===true&&(s.descs||[]).some(function(d){ return String(d||'').trim().toUpperCase().indexOf(pfx)===0; });
+  if(String(cfg.nf_quando||'lista')==='conferido'&&st!=='conferido') return {falta:'a nota deste depositante sai depois da conferência do pedido',quem:'Operação · separar e conferir',auto:false};
+  if(am&&!(s.cx>0)) return {falta:'pedido com amostra: a nota sai depois de separado e fechado na bancada (o checkout pergunta as caixas)',quem:'Operação · '+(st==='em_separacao'?'separar e fechar na bancada':'fechar na bancada'),auto:false};
+  if(cfg.faturar_habilitado!==true) return {falta:'faturamento automático desligado ou pausado nesta integração',quem:'MK · liberar o faturamento',auto:false};
+  var er=String(r.erro_msg||''); if(/^importado no WMS/i.test(er)) er='';
+  return {falta:er||('nota em criação no SAP'+(am?' (caixas já informadas na bancada)':'')),quem:'VERUS · anda sozinho',auto:true};
 }
 function wfDur(min){ return min<60?min+' min':Math.floor(min/60)+'h'+String(min%60).padStart(2,'0'); }
 function wmsFilasIntgView(){
@@ -53102,6 +53125,7 @@ function wmsFilasIntgView(){
   if(_wi.integ===null) return h+'<div style="padding:30px;text-align:center;color:var(--text3)">Carregando…</div></div>';
   var L=wfLinhas().map(function(r){ return {r:r,c:wfClassifica(r)}; });
   var disp=L.filter(function(x){return x.c.grupo==='disponivel';}), cli=L.filter(function(x){return x.c.grupo==='cliente';}), dsp=L.filter(function(x){return x.c.grupo==='disparo';}), trv=L.filter(function(x){return x.c.grupo==='travado';});
+  var snt=L.filter(function(x){return x.c.grupo==='semnota';}); snt.forEach(function(x){ x.atr=!!x.c.auto&&x.c.min>x.c.prazo; }); snt.sort(function(a,b){ return (b.atr-a.atr)||(b.c.min-a.c.min); });   // v1.0.1500 (CH-0142)
   var trvTot=0; trv.forEach(function(x){ x.v=Number((x.r.payload||{}).DocTotal)||0; trvTot+=x.v; }); trv.sort(function(a,b){ return b.v-a.v; });
   dsp.forEach(function(x){ x.atr=x.c.min>x.c.prazo; }); dsp.sort(function(a,b){ return (b.atr-a.atr)||(b.c.min-a.c.min); });
   var natr=dsp.filter(function(x){return x.atr;}).length, maisAnt=cli.reduce(function(m,x){return Math.max(m,x.c.min);},0);
@@ -53119,6 +53143,9 @@ function wmsFilasIntgView(){
     cli.map(function(x){ return '<tr style="border-top:1px solid var(--border)"><td style="padding:7px 8px">'+ped(x.r)+'</td><td style="padding:7px 8px">'+ecomEsc(x.r.destinatario_nome||'')+'</td><td style="padding:7px 8px">'+ecomEsc(x.c.motivo)+'</td><td style="padding:7px 8px">'+hm(x.c.desde)+'</td><td style="padding:7px 8px">'+wfDur(x.c.min)+'</td></tr>'; }).join(''));
   h+=tab('Próximos disparos do VERUS · andam sozinhos','Cada etapa tem um prazo normal. Passou do prazo, o VERUS está atrasado: avise a TI com o print. Atrasados primeiro.',['Pedido SAP · WMS','Situação registrada','Regra','Prazo normal','Esperando há',''],
     dsp.map(function(x){ return '<tr style="border-top:1px solid var(--border)'+(x.atr?';background:var(--red-bg)':'')+'"><td style="padding:7px 8px">'+ped(x.r)+'</td><td style="padding:7px 8px">'+x.c.reg+'</td><td style="padding:7px 8px">'+x.c.regra+'</td><td style="padding:7px 8px">até '+x.c.prazo+' min</td><td style="padding:7px 8px;'+(x.atr?'color:var(--red-text);font-weight:700':'')+'">'+wfDur(x.c.min)+'</td><td style="padding:7px 8px">'+(x.atr?'<span style="color:var(--red-text);font-weight:700">ATRASADO · avisar TI</span>':'<span class="bdg" style="background:var(--green-bg);color:var(--green-text)">no prazo</span>')+'</td></tr>'; }).join(''));
+  // v1.0.1500 (CH-0142): quadro só aparece quando há pedido nessa situação
+  if(snt.length) h+=tab('Aguardando nota · o que falta','Pedidos com a lista já liberada no SAP e ainda sem nota fiscal. Não são travados (por isso não entram no e-mail de travados): a coluna "O que falta" diz o próximo passo.',['Pedido SAP · WMS','Cliente final','O que falta','Quem','Lista liberada','Esperando há'],
+    snt.map(function(x){ return '<tr style="border-top:1px solid var(--border)'+(x.atr?';background:var(--red-bg)':'')+'"><td style="padding:7px 8px">'+ped(x.r)+'</td><td style="padding:7px 8px">'+ecomEsc(x.r.destinatario_nome||'')+'</td><td style="padding:7px 8px">'+ecomEsc(x.c.motivo||'')+'</td><td style="padding:7px 8px">'+ecomEsc(x.c.quem||'')+(x.atr?' <span style="color:var(--red-text);font-weight:700">· ATRASADO · avisar TI</span>':'')+'</td><td style="padding:7px 8px;white-space:nowrap">'+hm(x.c.desde)+'</td><td style="padding:7px 8px;white-space:nowrap">'+wfDur(x.c.min)+'</td></tr>'; }).join(''));
   h+=tab('Travados · precisam de alguém','O que parou e não anda sozinho: recusa do SAP, faturamento que ficou para ser feito à mão e nota rejeitada pela SEFAZ. Maior valor primeiro.',['Pedido SAP · WMS','Valor','Tipo','Quem resolve','Motivo','Desde'],
     trv.map(function(x){ return '<tr style="border-top:1px solid var(--border)"><td style="padding:7px 8px">'+ped(x.r)+'</td><td style="padding:7px 8px;text-align:right;white-space:nowrap">'+wfBRL(x.v)+'</td><td style="padding:7px 8px;white-space:nowrap">'+ecomEsc(x.c.tipo||'')+'</td><td style="padding:7px 8px">'+ecomEsc(x.c.quem||'')+'</td><td style="padding:7px 8px;color:var(--red-text)">'+ecomEsc(x.c.motivo||'')+'</td><td style="padding:7px 8px;white-space:nowrap">'+hm(x.c.desde)+'</td></tr>'; }).join(''));
   h+=tab('Disponível para separação','Importados no WMS com saldo completo: podem entrar numa lista de separação.',['Pedido SAP · WMS','Cliente final','Destino','Entrega SAP','Desde'],
