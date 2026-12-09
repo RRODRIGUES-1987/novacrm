@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1503 | Gerado: 2026-12-09 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1504 | Gerado: 2026-12-09 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1503';
+const APP_VERSION='v1.0.1504';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -7155,7 +7155,7 @@ function modLimpar(){
   capasProcesso=[]; comprasSolicitacoes=[]; comprasCotacoes=[]; comprasPedidos=[];
   rhAvaliacoes=[]; rhExperiencia=[]; qualDocumentos=[]; qualRevisoes=[]; rhCiclos=[]; historicoProfissional=[]; exameAgendamentos=[];
   wmsPedidos=[]; wmsPedidoItens=[]; wmsProdutos=[]; wmsListasSeparacao=[]; wmsListaPedidos=[]; wmsTarefasSeparacao=[]; wmsRomaneios=[];
-  wmsEntradas=[]; wmsEntradaItens=[]; wmsPatio=[]; wmsEventos=[]; wmsLeituras=[]; wmsContraOrdens=[]; wmsPedidosExcluidos=[]; try{ vivoLeiReset(); }catch(_vl){}   // v1.0.1503
+  wmsEntradas=[]; wmsEntradaItens=[]; wmsPatio=[]; wmsEventos=[]; wmsLeituras=[]; wmsContraOrdens=[]; wmsPedidosExcluidos=[]; try{ vivoLeiReset(); }catch(_vl){} try{ wmsTarReset(); }catch(_vt){}   // v1.0.1503 · v1.0.1504
 }
 
 // ═══ v1.0.1255 · DADOS VIVOS (atualização automática das telas dinâmicas) ═══════════════════════════════════
@@ -37694,6 +37694,65 @@ async function wmsLeiturasCarregar(cid){
   return out;
 }
 
+// ═══ v1.0.1504 · TAREFAS DE SEPARAÇÃO SOB DEMANDA ═══
+//  A abertura do WMS baixava todas as tarefas da empresa (24 mil, +6 a 10 mil por mês). Agora traz as dos últimos
+//  WMS_TAR_DIAS dias + as de pedidos e listas antigos ainda em aberto. Lista ou pedido mais antigo tem as tarefas
+//  buscadas no banco na hora em que alguém abre (detalhe, PDF, etiquetas, rastreio, exclusão...), uma vez por sessão.
+var WMS_TAR_DIAS=45, _wmsTarCorte=0, _wmsTarOk={l:{},p:{}}, _wmsTarEmb=false;
+function wmsTarReset(){ _wmsTarCorte=0; _wmsTarOk={l:{},p:{}}; }
+function wmsTarInicio(){ wmsTarEmbrulhar(); _wmsTarOk={l:{},p:{}}; _wmsTarCorte=Date.now()-WMS_TAR_DIAS*864e5; return new Date(_wmsTarCorte).toISOString(); }
+function wmsTarAntigo(o){ var t=o&&o.created_at?new Date(o.created_at).getTime():NaN; return !isNaN(t)&&t<_wmsTarCorte; }
+function wmsTarFalta(tipo,id){
+  if(!_wmsTarCorte||!id||_wmsTarOk[tipo][id]) return false;
+  var o=tipo==='l'?(wmsListasSeparacao||[]).find(function(x){return x.id===id;})
+                  :((wmsPedidos||[]).find(function(x){return x.id===id;})||(wmsPedidosExcluidos||[]).find(function(x){return x.id===id;}));
+  return wmsTarAntigo(o);
+}
+function wmsTarJunta(rows){
+  var tem={}; (wmsTarefasSeparacao||[]).forEach(function(t){ tem[t.id]=1; });
+  var exc={}; (wmsPedidosExcluidos||[]).forEach(function(p){ exc[p.id]=1; });
+  var novos=(rows||[]).filter(function(r){ if(!r||tem[r.id]||exc[r.pedido_id]) return false; tem[r.id]=1; return true; });
+  if(novos.length) wmsTarefasSeparacao=(wmsTarefasSeparacao||[]).concat(novos);
+  return novos.length;
+}
+async function wmsTarGarantir(listas,pedidos){
+  listas=(listas||[]).filter(function(id,i,a){ return a.indexOf(id)===i&&wmsTarFalta('l',id); });
+  pedidos=(pedidos||[]).filter(function(id,i,a){ return a.indexOf(id)===i&&wmsTarFalta('p',id); });
+  if(!listas.length&&!pedidos.length) return 0;
+  var rows=[];
+  if(listas.length) rows=rows.concat(await vivoPorIds('wms_tarefas_separacao','lista_id',listas));
+  if(pedidos.length) rows=rows.concat(await vivoPorIds('wms_tarefas_separacao','pedido_id',pedidos));
+  listas.forEach(function(id){ _wmsTarOk.l[id]=1; }); pedidos.forEach(function(id){ _wmsTarOk.p[id]=1; });
+  return wmsTarJunta(rows);
+}
+async function wmsTarAbertosAntigos(){
+  try{
+    var fim={}; (WMS_FIM_STATUS+',excluido').split(',').forEach(function(k){fim[k]=1;});
+    var peds=(wmsPedidos||[]).filter(function(p){ return !fim[p.status]&&wmsTarAntigo(p); }).map(function(p){return p.id;});
+    var lst=(wmsListasSeparacao||[]).filter(function(l){ return l.status!=='concluida'&&l.status!=='cancelada'&&wmsTarAntigo(l); }).map(function(l){return l.id;});
+    await wmsTarGarantir(lst,peds);
+  }catch(e){ console.warn('[wms] tarefas antigas em aberto',e); }
+}
+// as telas que mostram ou alteram tarefas de lista/pedido antigo passam por aqui: busca as tarefas e só então abre
+function wmsTarEmbrulhar(){
+  if(_wmsTarEmb) return; _wmsTarEmb=true;
+  var W=function(nome,alvo){
+    var f=window[nome]; if(typeof f!=='function') return;
+    window[nome]=function(){
+      var a=arguments, eu=this, q={l:[],p:[]};
+      try{ var r=alvo.apply(null,a)||{}; q.l=(r.l||[]).filter(function(id){return wmsTarFalta('l',id);}); q.p=(r.p||[]).filter(function(id){return wmsTarFalta('p',id);}); }catch(e){ q={l:[],p:[]}; }
+      if(!q.l.length&&!q.p.length) return f.apply(eu,a);
+      return wmsTarGarantir(q.l,q.p).catch(function(e){ console.warn('[wms] tarefas sob demanda',e); }).then(function(){ return f.apply(eu,a); });
+    };
+  };
+  var umaLista=function(id){ return {l:[id]}; }, umPedido=function(id){ return {p:[id]}; }, marcadas=function(){ return {l:Array.from(_wmsSel.sep)}; };
+  ['wmsListaDetalhe','wmsEtiquetasModal','wmsBaixarZpl','wmsEtiqSepZebra','wmsListaPdf','wmsEtiquetasPdf','wmsCancelarLista','wmsDesfazerTudoLista','wmsReverterStatusLista'].forEach(function(n){ W(n,umaLista); });
+  ['wmsListasConcluirLote','wmsListasExcluirLote','wmsEtiqSepZebraSelecionadas'].forEach(function(n){ W(n,marcadas); });
+  W('wmsListasPdfIds',function(ids){ return {l:(ids||[]).slice()}; });
+  ['wmsPedExcluirModal','wmsPedDevolverSapModal','wmsSapDivModal','wmsTrackModal'].forEach(function(n){ W(n,umPedido); });
+  W('wmsPedExcluirCore',function(p){ return {p:[p&&p.id]}; });
+  W('wmsDesfazerSeparacaoPedido',function(pedidoId,listaId){ return {p:[pedidoId],l:[listaId]}; });
+}
 async function loadWmsData(cid){
   try{ setTimeout(function(){ if(typeof wmsNfPreload==='function') wmsNfPreload(); },1500); }catch(_n){}   // v1.0.1243: notas de venda ligadas aos pedidos
   [wmsProdutos,wmsPedidos,wmsPedidoItens,wmsListasSeparacao,wmsListaPedidos,wmsTarefasSeparacao]=await Promise.all([
@@ -37702,8 +37761,9 @@ async function loadWmsData(cid){
     dbSelectAll('wms_pedido_itens',`company_id=eq.${cid}`).catch(()=>[]),
     dbSelectAll('wms_listas_separacao',`company_id=eq.${cid}${unitFilter()}&order=created_at.desc`).catch(()=>[]),
     dbSelectAll('wms_lista_pedidos',`company_id=eq.${cid}`).catch(()=>[]),
-    dbSelectAll('wms_tarefas_separacao',`company_id=eq.${cid}`).catch(()=>[]),
+    dbSelectAll('wms_tarefas_separacao',`company_id=eq.${cid}&created_at=gte.${wmsTarInicio()}`).catch(()=>[]),   // v1.0.1504: só as recentes (era a tabela inteira a cada abertura do WMS)
   ]);
+  await wmsTarAbertosAntigos();   // v1.0.1504: + tarefas de pedidos e listas antigos ainda em aberto
   // v1.0.1171: pedidos excluídos ficam fora das telas (só no filtro "Excluídos"), com as tarefas e vínculos de lista
   wmsPedidosExcluidos=(wmsPedidos||[]).filter(p=>p.status==='excluido');
   if(wmsPedidosExcluidos.length){
@@ -38616,7 +38676,8 @@ function rWmsSeparacao_i(){
     return rWmsEmConstrucao('Separação','Nenhuma lista de separação gerada ainda. Vá em Pedidos, selecione os pedidos e clique em "Gerar listas de separação".');
   }
   // progresso por lista (tarefas concluídas / total)
-  const prog=l=>{ const p=wmsListaProg(l.id); if(l.status==='concluida'&&p.tot&&p.feitas<p.tot) return {...p,feitas:p.tot,pct:100}; return p; };   // v1.0.1279: lista concluída = 100% (as tarefas na memória podem estar desatualizadas)
+  const prog=l=>{ const p=wmsListaProg(l.id); if(l.status==='concluida'&&!p.tot) return {feitas:0,tot:0,pct:100,semTar:true};   // v1.0.1504: lista antiga, tarefas não carregadas
+    if(l.status==='concluida'&&p.tot&&p.feitas<p.tot) return {...p,feitas:p.tot,pct:100}; return p; };   // v1.0.1279: lista concluída = 100% (as tarefas na memória podem estar desatualizadas)
   // macro: totais
   const _srcSep=_wmsSel.sep.size?wmsListasSeparacao.filter(l=>l.company_id===cid&&_wmsSel.sep.has(l.id)):_listasView;
   const totListas=_srcSep.length;
@@ -38667,7 +38728,7 @@ function rWmsSeparacao_i(){
       <td style="${td};white-space:nowrap"><div style="font-weight:700;font-size:12.5px;color:var(--text)">${wmsDataHora(l.created_at)||'—'}</div><div style="font-size:11px;color:var(--text3)">${m.auto?'onda automática':'manual'}</div></td>
       <td style="${td}">${_ref}<div style="font-size:11px;color:var(--text3);margin-top:1px">${cli?.nome||'—'}</div></td>
       <td style="${td};white-space:nowrap">${WMS_LISTA_TIPO[l.tipo]||l.tipo}</td>
-      <td style="${td}"><div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:6px;background:var(--bg2);border-radius:99px;overflow:hidden"><div style="height:100%;width:${p.pct}%;background:${corBar};border-radius:99px;transition:width .3s"></div></div><span style="font-size:10px;font-weight:700;color:${corBar};white-space:nowrap">${p.pct}% · ${p.feitas}/${p.tot}</span></div></td>
+      <td style="${td}"><div style="display:flex;align-items:center;gap:8px;min-width:150px"><div style="flex:1;height:6px;background:var(--bg2);border-radius:99px;overflow:hidden"><div style="height:100%;width:${p.pct}%;background:${corBar};border-radius:99px;transition:width .3s"></div></div><span style="font-size:10px;font-weight:700;color:${corBar};white-space:nowrap">${p.semTar?'100%':p.pct+'% · '+p.feitas+'/'+p.tot}</span></div></td>
       <td style="${td}">${capa}</td>
       <td style="${td}"><span style="background:${st.bg};color:${st.c};font-size:10px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap">${st.l}</span></td>
       <td style="${td};text-align:right;white-space:nowrap" onclick="event.stopPropagation()"><div style="display:inline-flex;gap:8px;align-items:center">
@@ -51148,6 +51209,7 @@ function wmsRvBuscar(){
   }
   if(!l){ ge('rv-res').innerHTML='<div style="margin-top:14px;padding:14px;border-radius:10px;background:var(--amber-bg,#fef3c7);border:1px solid #f0d9a8;color:var(--amber-text,#8a6d1a);font-size:13px">N\u00e3o encontrei a lista <b>'+ecomEsc(v)+'</b>. Confira o n\u00famero ou bipe outra etiqueta da mesma carga.</div>'; return; }
   _rvLista=l; _rvSel={};
+  if(wmsTarFalta('l',l.id)){ wmsTarGarantir([l.id],[]).catch(function(){}).then(function(){ if(_rvLista===l) wmsRvRender(); }); return; }   // v1.0.1504
   wmsRvRender();
 }
 function wmsRvToggle(i){ if(_rvSel[i])delete _rvSel[i]; else _rvSel[i]=1; wmsRvRender(); }
@@ -61802,6 +61864,8 @@ function rWmsTracking(){
   const cid=company?.id;
   const peds=wmsPedidos.filter(p=>p.company_id===cid).sort((a,b)=>String(b.numero_pedido||'').localeCompare(String(a.numero_pedido||'')));
   const opt=peds.map(p=>`<option value="${p.id}" ${wmsTrackPedidoSel===p.id?'selected':''}>${wmsNumeroCurto(p)} · ${cliNomeTrack(p.cliente_id)}</option>`).join('');
+  if(wmsTrackPedidoSel&&window._wmsTrackTarBusca!==wmsTrackPedidoSel&&wmsTarFalta('p',wmsTrackPedidoSel)){ window._wmsTrackTarBusca=wmsTrackPedidoSel;   // v1.0.1504
+    wmsTarGarantir([],[wmsTrackPedidoSel]).then(function(n){ if(n&&curPage==='wms-tracking') render(); }).catch(function(){}); }
   const corpo=wmsTrackPedidoSel?wmsTrackConteudo(wmsTrackPedidoSel):`<div class="empty"><p>Selecione um pedido para ver a rastreabilidade.</p></div>`;
   return `<div class="sechdr"><div class="swrap" style="font-weight:700">Rastreabilidade do pedido</div></div>
     <div style="font-size:12px;color:var(--text3);margin-bottom:12px">Comprova o carregamento e localiza cada produto: em qual pallet está (volume X/N), se foi carregado e por quem, com toda a cadeia de responsáveis.</div>
