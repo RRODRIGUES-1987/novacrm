@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1502 | Gerado: 2026-12-08 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1503 | Gerado: 2026-12-09 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1502';
+const APP_VERSION='v1.0.1503';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -7155,7 +7155,7 @@ function modLimpar(){
   capasProcesso=[]; comprasSolicitacoes=[]; comprasCotacoes=[]; comprasPedidos=[];
   rhAvaliacoes=[]; rhExperiencia=[]; qualDocumentos=[]; qualRevisoes=[]; rhCiclos=[]; historicoProfissional=[]; exameAgendamentos=[];
   wmsPedidos=[]; wmsPedidoItens=[]; wmsProdutos=[]; wmsListasSeparacao=[]; wmsListaPedidos=[]; wmsTarefasSeparacao=[]; wmsRomaneios=[];
-  wmsEntradas=[]; wmsEntradaItens=[]; wmsPatio=[]; wmsEventos=[]; wmsLeituras=[]; wmsContraOrdens=[]; wmsPedidosExcluidos=[];
+  wmsEntradas=[]; wmsEntradaItens=[]; wmsPatio=[]; wmsEventos=[]; wmsLeituras=[]; wmsContraOrdens=[]; wmsPedidosExcluidos=[]; try{ vivoLeiReset(); }catch(_vl){}   // v1.0.1503
 }
 
 // ═══ v1.0.1255 · DADOS VIVOS (atualização automática das telas dinâmicas) ═══════════════════════════════════
@@ -7219,11 +7219,35 @@ async function vivoWmsAtivos(cid){
   wmsContraOrdens=await dbSelectAll('wms_contra_ordens',`company_id=eq.${cid}&status=eq.pendente&order=created_at.asc`).catch(function(){return wmsContraOrdens;});
   await wmsPedEmpCarregar(cid);   // v1.0.1269
   // v1.0.1256: leituras só dos pedidos das listas em andamento (a releitura completa trazia ~120 mil bipes por minuto)
-  if(idsP.length){
-    var lei=await vivoPorIds('wms_leituras','pedido_id',idsP);
-    var setLP={}; idsP.forEach(function(k){setLP[k]=1;});
-    wmsLeituras=(wmsLeituras||[]).filter(function(l){ return !setLP[l.pedido_id]; }).concat(lei);
+  if(idsP.length) await vivoLeituras(cid,idsP);   // v1.0.1503: incremental
+}
+// v1.0.1503 · bipes incrementais no "dados vivos" (era 25% do tempo do banco: todos os bipes dos pedidos em andamento, a cada minuto, em cada aba)
+//  A cada minuto busca só os bipes criados ou estornados depois do último visto (com 2 min de folga e merge por id).
+//  Releitura completa a cada 10 min, na troca de empresa e para pedido que acabou de entrar nas listas em andamento.
+var VIVO_LEI_FULL=600000, VIVO_LEI_MARGEM=120000;
+var _vivoLei={cid:null,cur:null,full:0,peds:{}};
+function vivoLeiReset(){ _vivoLei={cid:null,cur:null,full:0,peds:{}}; }
+function vivoLeiMarca(rows){
+  (rows||[]).forEach(function(l){ var c=String(l.created_at||''), e=String(l.estornada_em||''), m=c>e?c:e; if(m&&(!_vivoLei.cur||m>_vivoLei.cur)) _vivoLei.cur=m; });
+}
+async function vivoLeituras(cid,idsP){
+  var agora=Date.now(), setLP={}; idsP.forEach(function(k){setLP[k]=1;});
+  var completo=_vivoLei.cid!==cid||!_vivoLei.cur||(agora-_vivoLei.full)>VIVO_LEI_FULL;
+  var velhos=completo?[]:idsP.filter(function(id){ return _vivoLei.peds[id]; });
+  var novos=completo?idsP:idsP.filter(function(id){ return !_vivoLei.peds[id]; });
+  var cheios=novos.length?await vivoPorIds('wms_leituras','pedido_id',novos):[];
+  var inc=[];
+  if(velhos.length){
+    var t=new Date(_vivoLei.cur).getTime(), desde=new Date((isNaN(t)?agora:t)-VIVO_LEI_MARGEM).toISOString();
+    inc=await vivoPorIds('wms_leituras','pedido_id',velhos,'&or=(created_at.gt.'+desde+',estornada_em.gt.'+desde+')');
   }
+  var setN={}; novos.forEach(function(k){setN[k]=1;});
+  var base=(wmsLeituras||[]).filter(function(l){ return !setN[l.pedido_id]; }).concat(cheios);
+  if(inc.length){ var idx={}; base.forEach(function(l,i){ idx[l.id]=i; }); inc.forEach(function(l){ if(idx[l.id]!=null) base[idx[l.id]]=l; else { idx[l.id]=base.length; base.push(l); } }); }
+  wmsLeituras=base;
+  if(completo){ _vivoLei.cid=cid; _vivoLei.cur=null; _vivoLei.full=agora; }
+  _vivoLei.peds=setLP;   // pedido que sai das listas e volta depois é relido inteiro
+  vivoLeiMarca(cheios); vivoLeiMarca(inc);
 }
 async function vivoRomaneios(cid){
   var desde=new Date(Date.now()-7*864e5).toISOString();
