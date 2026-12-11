@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1515 | Gerado: 2026-12-10 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1516 | Gerado: 2026-12-10 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1865,7 +1865,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1515';
+const APP_VERSION='v1.0.1516';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -53930,12 +53930,124 @@ function wiEtapa(r){
 }
 function wiTempo(iso){ if(!iso) return '—'; var m=Math.max(0,Math.round((Date.now()-new Date(iso).getTime())/60000)); return m<60?m+' min':(m<1440?Math.floor(m/60)+' h '+String(m%60).padStart(2,'0'):Math.floor(m/1440)+' d '+Math.floor((m%1440)/60)+' h'); }
 function wiAtrasado(r){ var e=wiEtapa(r)[0], d=(r.payload||{}).DocDueDate; return !!(d && ['expedido','cancelado'].indexOf(e)<0 && d<hojeLocalISO()); }
+// v1.0.1516: Monitor da NDD (NF-e) em WMS › Integrações — conexão, situação por CNPJ e últimas emissões (tabela ndd_emissoes, gravada pela função ndd)
+var _ndd={lista:null,carregando:false,erro:null,teste:null};
+var NDD_CNPJ_UN={'17497497000106':'Salto','17497497000602':'Itu'};
+async function nddCarregar(){
+  _ndd.carregando=true;
+  try{ _ndd.lista=await dbSelect('ndd_emissoes','select=id,created_at,cnpj,unidade,tpamb,operacao,cfop,natop,serie,nnf,chave,valor,cstat,motivo,protocolo&order=created_at.desc&limit=300')||[]; _ndd.erro=null; }
+  catch(e){ _ndd.lista=[]; _ndd.erro=String(e&&e.message||e); }
+  _ndd.carregando=false; if(typeof render==='function') render();
+}
+function nddFmtR(v){ return v==null?'—':'R$ '+Math.round(Number(v)).toLocaleString('pt-BR'); }
+function nddFmtDt(d){ return d?new Date(d).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'; }
+function nddOk(x){ return String(x.cstat)==='100'; }
+function nddPill(x){
+  var ok=nddOk(x), txt=(x.cstat||'—')+' '+String(x.motivo||'').replace(/^Rejei[cç][aã]o:\s*/i,'');
+  return '<span style="display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;font-size:11.5px;padding:2px 8px;border-radius:6px;background:'+(ok?'var(--green-bg)':'var(--red-bg)')+';color:'+(ok?'var(--green-text)':'var(--red-text)')+'" title="'+ecomEsc(txt)+'">'+ecomEsc(ok?'100 Autorizada':txt)+'</span>';
+}
+function nddOpLbl(x){
+  var m={DEV_PALLET_ATIVO:'Pallet ativo',DEV_PALLET_CHEP:'Pallet Chep',RET_AG:'Retorno',RET_SIMB_AG:'Retorno simb.',RET_AG_UF_TRIB:'Retorno UF'};
+  return (x.cfop||'')+' '+(m[x.operacao]||String(x.natop||'').toLowerCase().replace(/^./,function(c){return c.toUpperCase();}));
+}
+function nddTabela(rows){
+  var th='background:#1e3a8a;color:#fff;font-size:11.5px;font-weight:600;padding:7px 8px;text-align:left';
+  var h='<div style="border:1px solid var(--border);border-radius:10px;overflow:hidden"><table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed"><colgroup><col style="width:13%"><col style="width:9%"><col style="width:20%"><col style="width:10%"><col style="width:33%"><col style="width:15%"></colgroup><thead><tr>'
+    +'<th style="'+th+'">Quando</th><th style="'+th+'">Unid.</th><th style="'+th+'">Operação</th><th style="'+th+'">Nº/série</th><th style="'+th+'">Status SEFAZ</th><th style="'+th+';text-align:right">Valor</th></tr></thead><tbody>';
+  rows.forEach(function(x){
+    h+='<tr style="cursor:pointer;border-top:1px solid var(--border)" onclick="nddDetalhe(\''+x.id+'\')" title="Ver detalhe">'
+      +'<td style="padding:6px 8px">'+nddFmtDt(x.created_at)+'</td><td style="padding:6px 8px">'+ecomEsc(x.unidade||NDD_CNPJ_UN[x.cnpj]||x.cnpj)+'</td>'
+      +'<td style="padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+ecomEsc(nddOpLbl(x))+'</td><td style="padding:6px 8px">'+(x.nnf||'—')+'/'+(x.serie||'—')+'</td>'
+      +'<td style="padding:6px 8px">'+nddPill(x)+'</td><td style="padding:6px 8px;text-align:right">'+nddFmtR(x.valor)+'</td></tr>';
+  });
+  return h+'</tbody></table></div>';
+}
+function nddMonitorHtml(){
+  if(_ndd.lista===null&&!_ndd.carregando) nddCarregar();
+  var L=_ndd.lista||[], hoje=new Date().toDateString();
+  var hj=L.filter(function(x){return new Date(x.created_at).toDateString()===hoje;});
+  var aut=hj.filter(nddOk).length, rej=hj.length-aut;
+  var t=_ndd.teste, ultOk=L.length?nddOk(L[0]):null;
+  var cor=t?(t.ok?'var(--green-text)':'var(--red-text)'):(ultOk===null?'var(--amber-text)':(ultOk?'var(--green-text)':'var(--amber-text)'));
+  var h='<div style="border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:12px;background:var(--bg)">'
+    +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="width:10px;height:10px;border-radius:50%;background:'+cor+'"></span><b style="font-size:16px">NDD Space · NF-e</b><span style="font-size:13px;color:var(--text3)">— mensageria SEFAZ</span>'
+    +'<span style="margin-left:auto;font-size:11.5px;padding:2px 10px;border-radius:6px;background:var(--amber-bg);color:var(--amber-text)">Homologação</span></div>'
+    +'<div style="font-size:13px;color:var(--text3);margin-top:6px">Login NF-e: '
+    +(t?(t.ok?'<span style="color:var(--green-text)">OK ✓</span> às '+new Date(t.em||Date.now()).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'<span style="color:var(--red-text)">falhou'+(t.http?' (HTTP '+t.http+')':'')+'</span>'):'clique em Testar conexão')
+    +(t&&t.segredos?' · Segredos: NF-e '+(t.segredos.NDD_NFE_CLIENT_ID&&t.segredos.NDD_NFE_CLIENT_SECRET?'✓':'✗')+' · NFS-e '+(t.segredos.NDD_NFSE_CLIENT_ID&&t.segredos.NDD_NFSE_CLIENT_SECRET?'✓':'✗'):'')
+    +' · Hoje: '+hj.length+' enviada(s) · '+aut+' autorizada(s) · '+rej+' rejeitada(s)</div>';
+  // situação por CNPJ
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:12px">';
+  Object.keys(NDD_CNPJ_UN).forEach(function(c){
+    var u=L.filter(function(x){return x.cnpj===c;}), ult=u[0], aut1=u.find(nddOk);
+    var st=!ult?['Sem envios','var(--bg2)','var(--text3)']:(nddOk(ult)?['Emitindo','var(--green-bg)','var(--green-text)']:(String(ult.cstat)==='192'?['Certificado vencido','var(--red-bg)','var(--red-text)']:['Última rejeitada','var(--red-bg)','var(--red-text)']));
+    var cf=c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
+    h+='<div style="background:var(--bg2);border-radius:8px;padding:10px 12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>'+NDD_CNPJ_UN[c]+'</b><span style="font-size:11.5px;padding:2px 8px;border-radius:6px;background:'+st[1]+';color:'+st[2]+'">'+st[0]+'</span></div>'
+      +'<div style="font-size:12px;color:var(--text3);margin-top:4px">'+cf+(aut1?' · série em uso: '+aut1.serie:'')+'<br>'
+      +(ult?'Última: nº '+(ult.nnf||'—')+' · '+ecomEsc((ult.cstat||'')+' '+String(nddOk(ult)?'Autorizada':String(ult.motivo||'').replace(/^Rejei[cç][aã]o:\s*/i,'')).slice(0,60))+' · '+nddFmtDt(ult.created_at):'Nenhuma nota enviada por este CNPJ')+'</div></div>';
+  });
+  h+='</div>';
+  h+='<div style="margin-top:12px;font-weight:600;font-size:13px">Últimas emissões</div><div style="margin-top:6px">'
+    +(_ndd.erro?'<div style="padding:8px 10px;border-radius:8px;background:var(--red-bg);color:var(--red-text);font-size:12px">'+ecomEsc(_ndd.erro)+'</div>':(_ndd.lista===null?'<div style="padding:12px;color:var(--text3);font-size:12.5px">Carregando…</div>':(L.length?nddTabela(L.slice(0,5)):'<div style="padding:12px;color:var(--text3);font-size:12.5px">Nenhuma nota enviada pela NDD ainda.</div>')))+'</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" onclick="nddTestar(this)">Testar conexão</button><button class="btn" onclick="nddVerTodas()">Ver todas as emissões</button><button class="btn" onclick="_ndd.lista=null;render()">↻ Atualizar</button></div>'
+    +'<div style="font-size:11.5px;color:var(--text3);margin-top:8px">As credenciais ficam no cofre de segredos da função ndd; a tela mostra só se estão definidas. Clique numa linha para ver chave, protocolo e baixar o XML.</div></div>';
+  return h;
+}
+async function nddTestar(b){
+  if(b){ b.disabled=true; b.textContent='Testando…'; }
+  try{
+    var r=await fetch(SB_URL+'/functions/v1/ndd',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok,'apikey':SB_KEY},body:JSON.stringify({acao:'teste_conexao'})}).then(function(x){return x.json().catch(function(){return {};});});
+    _ndd.teste={ok:!!r.ok,http:r.login&&r.login.http,segredos:r.segredos||null,em:r.em||new Date().toISOString()};
+    showToast(r.ok?'Conexão com a NDD OK.':'A NDD não aceitou o login'+(r.erro?': '+r.erro:''),r.ok?'green':'red');
+  }catch(e){ _ndd.teste={ok:false}; showToast('Erro: '+(e.message||e),'red'); }
+  if(b){ b.disabled=false; b.textContent='Testar conexão'; }
+  render();
+}
+function nddVerTodas(){
+  var L=_ndd.lista||[];
+  var un=['','Salto','Itu'], st=['','autorizadas','rejeitadas'];
+  var inner='<div style="display:flex;gap:8px;flex-wrap:wrap"><select class="fi" id="ndd-f-un" style="width:auto" onchange="nddFiltrar()">'+un.map(function(u){return '<option value="'+u+'">'+(u||'Todas as unidades')+'</option>';}).join('')+'</select>'
+    +'<select class="fi" id="ndd-f-st" style="width:auto" onchange="nddFiltrar()">'+st.map(function(s){return '<option value="'+s+'">'+(s?s.replace(/^./,function(c){return c.toUpperCase();}):'Todos os status')+'</option>';}).join('')+'</select>'
+    +'<input class="fi" id="ndd-f-q" placeholder="Chave, número ou motivo" style="flex:1;min-width:160px" oninput="nddFiltrar()"></div>'
+    +'<div id="ndd-f-res" style="max-height:60vh;overflow:auto">'+(L.length?nddTabela(L):'<div style="color:var(--text3);font-size:12.5px">Nenhuma nota enviada ainda.</div>')+'</div>';
+  portModal('NDD · todas as emissões ('+L.length+')',inner,'portClose()',{width:'900px',saveLabel:'Fechar'});
+}
+function nddFiltrar(){
+  var u=(ge('ndd-f-un')||{}).value||'', s=(ge('ndd-f-st')||{}).value||'', q=((ge('ndd-f-q')||{}).value||'').trim().toLowerCase();
+  var L=(_ndd.lista||[]).filter(function(x){
+    if(u&&(x.unidade||NDD_CNPJ_UN[x.cnpj])!==u) return false;
+    if(s==='autorizadas'&&!nddOk(x)) return false; if(s==='rejeitadas'&&nddOk(x)) return false;
+    if(q&&[x.chave,x.nnf,x.motivo,x.cstat,x.cfop].join(' ').toLowerCase().indexOf(q)<0) return false;
+    return true; });
+  var el=ge('ndd-f-res'); if(el) el.innerHTML=L.length?nddTabela(L):'<div style="color:var(--text3);font-size:12.5px">Nada encontrado com esse filtro.</div>';
+}
+function nddDetalhe(id){
+  var x=(_ndd.lista||[]).find(function(r){return r.id===id;}); if(!x) return;
+  var lin=function(k,v){return '<div style="display:flex;gap:10px;font-size:12.5px;padding:4px 0;border-bottom:1px solid var(--border)"><span style="width:110px;color:var(--text3);flex:none">'+k+'</span><span style="word-break:break-all">'+v+'</span></div>';};
+  var inner=lin('Unidade',ecomEsc((x.unidade||'')+' · '+x.cnpj))+lin('Ambiente',x.tpamb===1?'Produção':'Homologação')+lin('Operação',ecomEsc(nddOpLbl(x)+' · '+(x.natop||'')))
+    +lin('Número/série',(x.nnf||'—')+' / '+(x.serie||'—'))+lin('Chave',ecomEsc(x.chave||'—'))+lin('Status',nddPill(x))+lin('Motivo',ecomEsc(x.motivo||'—'))
+    +lin('Protocolo NDD',ecomEsc(x.protocolo||'—'))+lin('Enviada em',nddFmtDt(x.created_at))+lin('Valor',nddFmtR(x.valor))
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="nddBaixarXml(\''+x.id+'\',this)">'+(nddOk(x)?'Baixar XML autorizado':'Baixar XML enviado')+'</button>'
+    +(x.chave?'<button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(\''+x.chave+'\');showToast(\'Chave copiada.\',\'green\')">Copiar chave</button>':'')+'</div>';
+  portModal('Nota '+(x.nnf||'')+' · '+(x.unidade||''),inner,'portClose()',{width:'620px',saveLabel:'Fechar'});
+}
+async function nddBaixarXml(id,b){
+  if(b){ b.disabled=true; }
+  try{
+    var r=(await dbSelect('ndd_emissoes','id=eq.'+id+'&select=chave,xml_autorizado,xml_enviado'))||[]; var x=r[0]||{};
+    var xml=x.xml_autorizado||x.xml_enviado;
+    if(!xml){ showToast('Este envio não guardou o XML (registro anterior ao monitor).','amber'); }
+    else{ var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([xml],{type:'application/xml'})); a.download=(x.chave||'nfe')+(x.xml_autorizado?'-procNFe':'-enviado')+'.xml'; document.body.appendChild(a); a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500); }
+  }catch(e){ showToast('Erro: '+(e.message||e),'red'); }
+  if(b){ b.disabled=false; }
+}
+
 function rWmsIntegracoes(){   // v1.0.1216: mesmo cartão da integração do e-commerce; a fila fica em WMS → Relatórios
   if(_wi.integ===null&&!_wi.carregando) wiCarregar();
-  var h='<div class="sechdr"><div class="swrap" style="font-weight:700">WMS · Integrações</div><span style="margin-left:auto"><button class="btn btn-sm" onclick="_wi.integ=null;render()">↻ Atualizar</button></span></div>';
-  if(_wi.erro) return h+'<div style="padding:12px;border-radius:8px;background:var(--red-bg);color:var(--red-text);font-size:12.5px">'+ecomEsc(_wi.erro)+'</div>';
+  var h='<div class="sechdr"><div class="swrap" style="font-weight:700">WMS · Integrações</div><span style="margin-left:auto"><button class="btn btn-sm" onclick="_wi.integ=null;_ndd.lista=null;render()">↻ Atualizar</button></span></div>';
+  if(_wi.erro) return h+nddMonitorHtml()+'<div style="padding:12px;border-radius:8px;background:var(--red-bg);color:var(--red-text);font-size:12.5px">'+ecomEsc(_wi.erro)+'</div>';
   if(_wi.integ===null) return h+'<div style="padding:30px;text-align:center;color:var(--text3)">Carregando…</div>';
-  if(!_wi.integ.length) return h+'<div style="padding:30px;text-align:center;color:var(--text3)">Nenhuma integração de ERP cadastrada para clientes do WMS.</div>';
+  if(!_wi.integ.length) return h+nddMonitorHtml()+'<div style="padding:30px;text-align:center;color:var(--text3)">Nenhuma integração de ERP cadastrada para clientes do WMS.</div>';
   _wi.integ.forEach(function(g){
     var cfg=g.config||{}, res=cfg.ult_sync_res||{}, ok=res.ok!==false, pausada=g.status==='pausada';
     var cli=(clientes||[]).find(function(x){return x.id===cfg.cliente_id;}), un=(userUnits||[]).find(function(u){return u.id===cfg.unit_id;});
@@ -53951,6 +54063,7 @@ function rWmsIntegracoes(){   // v1.0.1216: mesmo cartão da integração do e-c
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" onclick="wiSync(\''+g.id+'\',this)">🔄 Sincronizar</button><button class="btn" onclick="wiTestar(\''+g.id+'\',this)">Testar conexão</button><button class="btn" onclick="wiAtualizarProdutos(\''+g.id+'\',this)" title="Completa o cadastro dos produtos do depositante com os dados do SAP (pesos, medidas, embalagem, EAN, lote/validade), sem apagar o que foi preenchido à mão">Atualizar produtos do SAP</button><button class="btn" onclick="wiConfigurar(\''+g.id+'\')">Configurar</button><button class="btn" onclick="wiPausar(\''+g.id+'\','+(!pausada)+')">'+(pausada?'Retomar':'Pausar')+'</button><button class="btn" onclick="wiLog(\''+g.id+'\')">Log</button></div>'
       +'</div>';
   });
+  h+=nddMonitorHtml();   // v1.0.1516: monitor da NDD
   return h+'<div style="font-size:12.5px;color:var(--text3);margin-top:4px">Fluxo: pedido aberto no SAP → importa no WMS (confere saldo) → lista de separação no VERUS → lista de picking no SAP com os lotes → separação e conferência → picking confirmado no SAP → NF do cliente → expedição. A fila de pedidos fica em WMS → Relatórios → Filas da integração.</div>';
 }
 
