@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1516 | Gerado: 2026-12-10 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1517 | Gerado: 2026-12-11 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1865,7 +1865,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1516';
+const APP_VERSION='v1.0.1517';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -4469,11 +4469,51 @@ async function ecomFullMlConfereUm(p,its,sk,code){
   }
   return true;
 }
+// v1.0.1517 (CH-0158): Full ML — confere de uma vez as n unidades que faltam na caixa (caixa fechada pela etiqueta de caixa + quantidade confirmada)
+async function ecomFullMlConfereQtd(p,its,sk,code,n){
+  n=Math.floor(Number(n)||0); if(n<=0) return false;
+  var plano=[], kit=its.filter(function(i){return String(i.kit_sku||'').toUpperCase()===sk;});
+  if(kit.length){ var porKit={}; (ecomKitComp(sk)||[]).forEach(function(c){ porKit[String(c.sku||'').toUpperCase()]=ecomN(c.qtd)||1; });
+    kit.forEach(function(i){ plano.push({it:i,inc:(porKit[String(i.sku||'').toUpperCase()]||1)*n}); }); }
+  else { var falta=n; its.forEach(function(i){ if(falta<=0||i.kit_sku||String(i.sku||'').toUpperCase()!==sk) return; var cabe=ecomN(i.qtd)-ecomN(i.qtd_conferida); if(cabe<=0) return; var q=Math.min(cabe,falta); plano.push({it:i,inc:q}); falta-=q; });
+    if(falta>0) return false; }
+  if(!plano.length) return false;
+  for(var a=0;a<plano.length;a++){
+    var it=plano[a].it, ant=ecomN(it.qtd_conferida), nova=ant+plano[a].inc;
+    var _rc=await sbFetch('PATCH','/rest/v1/ecom_pedido_itens?id=eq.'+it.id+'&'+(ant?('qtd_conferida=eq.'+ant):'or=(qtd_conferida.is.null,qtd_conferida.eq.0)'),{qtd_conferida:nova},tok);
+    if(!_rc.ok) throw new Error((_rc.data&&_rc.data.message)||'não consegui gravar a conferência');
+    if(!Array.isArray(_rc.data)||!_rc.data.length){
+      await ecomFullItensSync(p); ecomBeep(); ecomCxFlash('OUTRA BANCADA está conferindo o '+sk+' neste Full. A contagem foi atualizada: confira a tela antes de continuar.','red'); ecomCxRender(); return 'conflito'; }
+    it.qtd_conferida=nova;
+    await dbInsert('ecom_bips',{company_id:ecomCid(),pedido_id:p.id,pedido_item_id:it.id,etapa:'conferencia',codigo_lido:String(code||'').slice(0,60)+' ×'+plano[a].inc+' (caixa por quantidade)',operador:ecomOper()});
+  }
+  return true;
+}
 async function ecomFullProdBipML(p,its,meta,code){
   var un=ecomFullUnid(p), upc=ecomFullUpc48(meta), pend=meta.cx_pend||null;
   var salvar=async function(){ p.full_meta=meta; await dbUpdate('ecom_pedidos',p.id,{full_meta:meta}); };
   var sk=ecomFullSkuDoCodigo(meta,code,un);
   var _cxl=!sk?ecomFullCaixaDoCodigo(meta,code):null;   // v1.0.1223: etiqueta de caixa bipada (confirmação), sem erro
+  // v1.0.1517 (CH-0158): caixa aberta e a operadora bipou uma ETIQUETA DE CAIXA (master) antes de bipar todas as unidades:
+  //   confirma a quantidade da caixa digitando-a; as unidades que faltam são conferidas de uma vez e a caixa fecha com essa etiqueta (bloco abaixo)
+  if(pend&&pend.lote&&!pend.aguarda_master&&meta.ml&&!sk){
+    var _cq=_cxl, _qq=!_cq?ecomFullMlQrEnvio(code):null;
+    var _ehCx=_cq?(!_cq.fechada_em&&!_cq.reetiq&&(!_cq.reservada||_cq.reservada===pend.sku)):!!(_qq&&String(_qq.envio)===String(meta.envio||'').replace(/\D/g,''));
+    if(_ehCx){
+      var _fq=pend.qtd-(pend.bip||0);
+      var _dig=prompt('Caixa '+pend.n+' · '+pend.sku+'\n\nFechar esta caixa sem bipar as etiquetas de unidade?\nConte as unidades e digite a quantidade que está na caixa:','');
+      if(_dig===null){ ecomCxFlash('Caixa '+pend.n+' continua aberta · '+pend.sku+' '+(pend.bip||0)+'/'+pend.qtd,'amber'); ecomCxRender(); return; }
+      if(!/^\d+$/.test(String(_dig).trim())||parseInt(String(_dig).trim(),10)!==pend.qtd){ ecomBeep(); ecomCxFlash('Quantidade não confere: a caixa '+pend.n+' leva '+pend.qtd+' unidades de '+pend.sku+'. Caixa continua aberta: confira o conteúdo e bipe a etiqueta da caixa de novo.','red'); ecomCxRender(); return; }
+      if(_fq>0){
+        var _okq=await ecomFullMlConfereQtd(p,its,pend.sku,code,_fq);
+        if(_okq==='conflito') return;
+        if(!_okq){ ecomBeep(); ecomCxFlash('SKU '+pend.sku+' sem '+_fq+' unidade(s) a conferir neste Full','red'); ecomCxRender(); return; }
+      }
+      pend.bip=pend.qtd; pend.aguarda_master=true; pend.por_qtd=true;
+      if(p.status==='separado'||p.status==='separando'){ await dbUpdate('ecom_pedidos',p.id,{status:'conferindo'}); p.status='conferindo'; }
+      await salvar();
+    }
+  }
   // v1.0.1312: modo lote — caixa completa espera a MASTER: tem de ser uma etiqueta reservada para o produto e ainda não usada
   if(pend&&pend.lote&&pend.aguarda_master){
     // v1.0.1374: etiqueta de caixa do ML sem código impresso no PDF (spx vazio): o QR do envio vale para a caixa pendente
@@ -4829,7 +4869,7 @@ function ecomFullProdPainelML(p){
       +'<div style="font-size:24px;font-weight:800">'+ecomEsc(pend.sku)+' · '+(pend.bip||0)+' de '+pend.qtd+(pend.qtd<upc?' <span style="font-size:13px">(caixa parcial)</span>':'')+'</div>'
       +'<div style="font-size:12.5px;color:var(--text2)">'+ecomEsc(ecomFullDesc(p,pend.sku)||'')+'</div>'
       +'<div style="height:8px;background:var(--bg3);border-radius:99px;margin:8px 0;overflow:hidden"><div style="width:'+pc+'%;height:8px;background:var(--blue-text)"></div></div>'
-      +'<div style="font-size:'+(pend.aguarda_master?'18px;font-weight:800;color:var(--green-text)':'12px;color:var(--text2)')+'">'+(pend.aguarda_master?'✓ Caixa completa · cole e BIPE uma etiqueta de caixa (master) de '+ecomEsc(pend.sku):(pend.lote?'Cole a etiqueta em cada item e bipe. Completou a caixa, bipe uma etiqueta de caixa deste produto.':'Na última etiqueta, a caixa fecha e a etiqueta da caixa sai sozinha.'))+'</div>'
+      +'<div style="font-size:'+(pend.aguarda_master?'18px;font-weight:800;color:var(--green-text)':'12px;color:var(--text2)')+'">'+(pend.aguarda_master?'✓ Caixa completa · cole e BIPE uma etiqueta de caixa (master) de '+ecomEsc(pend.sku):(pend.lote?'Cole a etiqueta em cada item e bipe. Completou a caixa, bipe uma etiqueta de caixa deste produto. Ou bipe direto a etiqueta de caixa e digite a quantidade da caixa.':'Na última etiqueta, a caixa fecha e a etiqueta da caixa sai sozinha.'))+'</div>'
       +'<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-sm" onclick="ecomFullProdReimpUnid(\''+p.id+'\')">Reimprimir etiquetas de unidade</button>'
       +'<button class="btn btn-sm" style="color:var(--red-text)" onclick="ecomFullProdCancelarML(\''+p.id+'\')">Cancelar caixa</button></div></div>'
     : '<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;background:var(--bg)"><div style="font-size:11px;color:var(--text3);letter-spacing:.4px">FULL MERCADO LIVRE '+ecomEsc(p.numero_pedido||'')+' · CHECKOUT POR PRODUTO</div>'
