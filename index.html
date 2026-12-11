@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1511 | Gerado: 2026-12-10 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1512 | Gerado: 2026-12-10 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1855,7 +1855,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1511';
+const APP_VERSION='v1.0.1512';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -46275,7 +46275,7 @@ function fisEntLinhas(e,s){
   return ((s&&s.itens)||[]).map(function(i){
     var pal=Number(i.em_pallets)||0, vin=Number(i.vinculado)||0, laudoOk=!i.exige_laudo||Number(i.laudos)>0;
     var estado=tri?'cobertura':(semChave?'sem_chave':(pal<=0?'sem_pallet':(vin>=pal-0.0005?'vinculado':'falta')));
-    return {i:i,pal:pal,vin:vin,laudoOk:laudoOk,estado:estado,falta:Math.max(0,pal-vin),disp:(estado==='cobertura'||!laudoOk)?0:vin};
+    return {i:i,pal:pal,vin:vin,laudoOk:laudoOk,estado:estado,falta:Math.max(0,pal-vin),disp:(estado==='cobertura'||(!laudoOk&&i.laudo_bloqueia))?0:vin};   // v1.0.1512: só zera quando o produto bloqueia sem laudo
   });
 }
 function fisEntHtml(e,s,fp,msg){
@@ -46292,7 +46292,7 @@ function fisEntHtml(e,s,fp,msg){
   h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr><th style="'+TH+'">Item</th><th style="'+TH+'">Produto</th><th style="'+TH+'">Lote</th><th style="'+TH+';text-align:right">Qtd NF</th><th style="'+TH+';text-align:right">Em pallets</th><th style="'+TH+'">Vínculo fiscal</th><th style="'+TH+'">Laudo</th><th style="'+TH+';text-align:right">Disp. saída</th><th style="'+TH+';text-align:right">Valor unit.</th></tr>';
   L.forEach(function(x){ var i=x.i;
     var vinc={cobertura:b('Aguardando cobertura','am'),sem_chave:b('Sem chave','am'),sem_pallet:b('Sem pallet ativo','ne'),vinculado:b('Vinculado','ok'),falta:b('Faltam '+fisNum(x.falta),'am')}[x.estado];
-    var laudo=!i.exige_laudo?b('Não exige','ne'):(x.laudoOk?b('Anexado','ok'):b('Pendente','am'));
+    var laudo=!i.exige_laudo?b('Não exige','ne'):(x.laudoOk?b('Anexado','ok'):b(i.laudo_bloqueia?'Pendente · bloqueia':'Pendente · não bloqueia','am'));
     h+='<tr><td style="'+TD+'">'+fisEsc(i.item_nf||'')+'</td><td style="'+TD+'">'+fisEsc(i.sku||'')+(i.descricao?' · '+fisEsc(i.descricao):'')+'</td><td style="'+TD+'">'+fisEsc(i.lote||'—')+'</td>'
       +'<td style="'+TD+';text-align:right">'+fisNum(i.qtd_nf)+'</td><td style="'+TD+';text-align:right">'+fisNum(x.pal)+'</td><td style="'+TD+'">'+vinc+'</td><td style="'+TD+'">'+laudo+'</td>'
       +'<td style="'+TD+';text-align:right">'+fisNum(x.disp)+'</td><td style="'+TD+';text-align:right">'+(i.valor_unitario==null?'—':'R$ '+(Number(i.valor_unitario)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4}))+'</td></tr>';
@@ -52433,10 +52433,11 @@ function wmsProdutoModal(id){
              <option value="0" ${!p.proibe_picking?'selected':''}>Sim</option>
              <option value="1" ${p.proibe_picking?'selected':''}>Não — IBC/contêiner, só do 02 acima</option>
            </select></div>
-         <div><label class="fl" title="Produto que só pode sair acompanhado do laudo de fabricação do lote. Sem o laudo anexado na entrada, a quantidade não conta como disponível para saída.">Exige laudo de fabricação</label>
+         <div><label class="fl" title="Produto que sai acompanhado do laudo de fabricação do lote. Você escolhe se a falta do laudo bloqueia a saída ou não.">Exige laudo de fabricação</label>
            <select class="fi" id="wp-laudo">
              <option value="0" ${!p.exige_laudo?'selected':''}>Não</option>
-             <option value="1" ${p.exige_laudo?'selected':''}>Sim — o laudo do lote sai na expedição</option>
+             <option value="1" ${p.exige_laudo&&!p.laudo_bloqueia?'selected':''}>Sim — acompanha a expedição (sem laudo, não bloqueia)</option>
+             <option value="2" ${p.exige_laudo&&p.laudo_bloqueia?'selected':''}>Sim — sem o laudo do lote, não sai (bloqueia)</option>
            </select></div>
          <div><label class="fl" title="Etiqueta caixa: a caixa chega com a etiqueta/QR do fornecedor. Etiqueta pallet: chega só com a bandeira de pallet (ex.: insumos) — o recebimento escolhe o produto, informa a quantidade e o VERUS gera o RG e imprime a etiqueta pallet MK.">Etiqueta no recebimento</label>
            <select class="fi" id="wp-etqrec">
@@ -52540,7 +52541,7 @@ async function wmsProdutoSalvar(id){
       shelf_life_min_dias:(()=>{const v=ge('wp-shelf')?.value;return v===''||v==null?null:Math.max(0,parseInt(v)||0);})(),   // v1.0.1265
       controla_validade:(ge('wp-ctrlval')?.value==='1'),
       proibe_picking:(ge('wp-proibepk')?.value==='1'),
-      exige_laudo:(ge('wp-laudo')?.value==='1'),   // v1.0.1511
+      exige_laudo:(ge('wp-laudo')?.value==='1'||ge('wp-laudo')?.value==='2'), laudo_bloqueia:(ge('wp-laudo')?.value==='2'),   // v1.0.1511 · v1.0.1512: bloqueia ou só acompanha
       etiqueta_recebimento:(ge('wp-etqrec')?.value==='pallet'?'pallet':'caixa'),   // v1.0.1379
       regra_id:ge('wp-regra')?.value||null,
       validade_dias:(()=>{const v=ge('wp-validade')?.value;return v===''||v==null?null:parseInt(v);})(),
