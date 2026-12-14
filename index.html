@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1520 | Gerado: 2026-12-12 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1521 | Gerado: 2026-12-14 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1520';
+const APP_VERSION='v1.0.1521';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -14691,7 +14691,7 @@ async function salvarFatura(status){
   }
 
   const obj={
-    owner_id:cu.id, company_id:cid, ...unitPayload(),
+    owner_id:cu.id, company_id:cid, ...fatUnitPayload(faturaEditando&&faturaEditando.unit_id,clienteId),   // v1.0.1521
     numero_fatura:num,
     cliente_id:clienteId||null,
     cliente_nome:cli?.nome||'',
@@ -14819,8 +14819,10 @@ function registrarAutorizacao(id){
 async function confirmarAutorizacao(id){
   const pedido=ge('auth-pedido')?.value||null;
   const data=ge('auth-data')?.value||hojeLocalISO();
-  await dbUpdate('faturamento',id,{status:'autorizado',numero_pedido_cliente:pedido,autorizado_em:data});
-  faturamento=faturamento.map(f=>f.id===id?{...f,status:'autorizado',numero_pedido_cliente:pedido}:f);
+  const _fa=(faturamento||[]).find(f=>f.id===id);
+  const _updA=(_fa&&_fa.faturado_em)?{numero_pedido_cliente:pedido,autorizado_em:data}:{status:'autorizado',numero_pedido_cliente:pedido,autorizado_em:data};   // v1.0.1521: fatura já faturada não volta para "autorizado"
+  await dbUpdate('faturamento',id,_updA);
+  faturamento=faturamento.map(f=>f.id===id?{...f,..._updA}:f);
   ge('modal-autorizacao')?.remove();
   render();
 }
@@ -14866,6 +14868,7 @@ function feCalc(f,lin){
   return {tab:tab,base:base,compl:compl,ndMin:Math.min(ndMin,base+compl),baseNF:baseNF,imp:imp,totalNF:totalNF,nd:nd,total:totalNF+nd};
 }
 function feVencimento(f,dataRef){
+  dataRef=String(dataRef||'').slice(0,10)||hojeLocalISO();   // v1.0.1521: aceita data com hora
   var v=null;
   try{ v=crVencPorRegra(f.cliente_id,dataRef,f.periodo_inicio,f.tabela_id)||null; }catch(e){ v=null; }
   if(!v){
@@ -15089,7 +15092,7 @@ function feRender(){
   var f=(faturamento||[]).find(function(x){return x.id===_feFatId;}); if(!f)return;
   if(_feQtdNF>1){ feRenderMulti(box,f); return; }   // v1.0.1028: fatura dividida em mais de uma NF
   var nfse=(ge('fe-nfse-num')?ge('fe-nfse-num').value:(f.nfse_numero||''));
-  var nfseData=(ge('fe-nfse-data')?ge('fe-nfse-data').value:(f.nfse_em||hojeLocalISO()));
+  var nfseData=(ge('fe-nfse-data')?ge('fe-nfse-data').value:(String(f.nfse_em||'').slice(0,10)||hojeLocalISO()));   // v1.0.1521
   var c=feCalc(f,_feLin);
   var hoje=hojeLocalISO();
   var venc=feVencimento(f,(nfse&&nfseData)?nfseData:hoje);
@@ -18504,7 +18507,7 @@ async function fatGerarExecutar(){
     if(_bloqCli[x.prog.cliente_id]) continue;   // v1.0.1066: capa não conferida
     try{
       var obj={
-        owner_id:(cu&&cu.id)||null, company_id:cid, ...unitPayload(),   // regra do VERUS: nunca grava sem unidade
+        owner_id:(cu&&cu.id)||null, company_id:cid, ...fatUnitPayload(null,x.prog.cliente_id),   // regra do VERUS: nunca grava sem unidade (v1.0.1521: do cliente quando no Consolidado)
         numero_fatura:getFatNumero(),
         cliente_id:x.prog.cliente_id, cliente_nome:x.nome,
         tabela_id:x.prog.tabela_id||null,
@@ -30339,6 +30342,13 @@ function renderCRMatrix(){
 }
 
 // Abre CR para um período (dia ou grupo de dias)
+// v1.0.1521: o título mostra a fatura e o documento (NF/ND) mesmo quando a fatura não está carregada na unidade da tela
+function crTituloRotulo(cr,fat){
+  var nf=(fat&&fat.numero_fatura)||(typeof contasReceberFatNum!=='undefined'&&contasReceberFatNum&&contasReceberFatNum[cr.fatura_id])||'';
+  var dn=String(cr.documento_numero||'').trim(), doc='';
+  if(dn) doc=(cr.documento_tipo==='nd')?(/^nd/i.test(dn)?dn:'ND '+dn):'NF '+dn;
+  return [nf,doc].filter(Boolean).join(' \u00b7 ')||'\u2014';
+}
 function abrirCRPeriodo(clienteId, datas){
   const dataArr=datas.split(',');
   const crs=contasReceber.filter(cr=>(cr.cliente_id===clienteId)&&dataArr.includes(cr.vencimento));
@@ -30359,7 +30369,7 @@ function abrirCRPeriodo(clienteId, datas){
       return`<div style="padding:12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <div style="font-weight:600;font-size:13px">${fat?.numero_fatura||'—'}</div>
+            <div style="font-weight:600;font-size:13px">${crTituloRotulo(cr,fat)}</div>
             <div style="font-size:11px;color:var(--text2)">${fat?.tipo_operacao||''} ${vencDt?'· Venc: '+vencDt:''}</div>
           </div>
           <div style="text-align:right">
@@ -30394,7 +30404,7 @@ function baixarContaReceber(){
       return`<div style="padding:12px;border:1px solid ${atrasado?'#fca5a5':'var(--border)'};border-radius:8px;margin-bottom:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center" onclick="ge('modal-sel-baixa').remove();abrirBaixaCR('${cr.id}')">
         <div>
           <div style="font-weight:600;font-size:13px">${cli?.nome||cr.cliente_nome}</div>
-          <div style="font-size:11px;color:var(--text2)">${fat?.numero_fatura||'—'} · Venc: ${venc?venc.toLocaleDateString('pt-BR'):'—'}</div>
+          <div style="font-size:11px;color:var(--text2)">${crTituloRotulo(cr,fat)} · Venc: ${venc?venc.toLocaleDateString('pt-BR'):'—'}</div>
         </div>
         <div style="text-align:right">
           <div style="font-weight:700;color:${atrasado?'#991b1b':'var(--accent)'}">${fmtV(cr.valor)}</div>
@@ -30797,7 +30807,7 @@ async function criarTitulosFatura(faturaId){
     if(ja) continue;
     // titulo antigo unico (NF + ND somados): nao duplica a ND — o acerto e feito pelo SQL
     if(d.tipo==='nd'&&!_multi){ const nfAnt=exist.find(x=>String(x.documento_tipo||'nf')==='nf'); if(nfAnt&&Number(nfAnt.valor||0)>nf+0.05) continue; }
-    const obj=Object.assign({company_id:cid},unitPayload(),{
+    const obj=Object.assign({company_id:cid},fatUnitPayload(f.unit_id,f.cliente_id),{   // v1.0.1521
       fatura_id:faturaId, cliente_id:f.cliente_id||null, cliente_nome:f.cliente_nome||'',
       valor:d.valor, vencimento:f.vencimento, status:'a_vencer',
       documento_tipo:d.tipo, documento_numero:d.numero, competencia:comp?comp+'-01':null},
@@ -65328,6 +65338,13 @@ function unitPayload(){
   const u=currentUnitId();
   return u?{unit_id:u}:{};
 }
+// v1.0.1521 (e-mail Financeiro 14/12): fatura e título nunca nascem sem unidade nem trocam de unidade pela tela.
+// Ordem: unidade que o registro já tem > unidade selecionada na tela > unidade do cadastro do cliente > unidade do usuário.
+function fatUnitPayload(atual,clienteId){
+  var c=(typeof clientes!=='undefined'&&clientes||[]).find(function(x){return x.id===clienteId;});
+  var u=atual||activeUnit||(c&&c.unit_id)||currentUnitId();
+  return u?{unit_id:u}:{};
+}
 // Unidade do romaneio: herda a dos pedidos que ele agrupa (que já vêm com unidade
 // da importação); fallback = unidade do usuário. Evita romaneio com unit_id null.
 function wmsRomUnitPayload(ids){
@@ -67133,7 +67150,9 @@ async function ecomImportConfirm(){
   var _logDet=[], _logUn=0, _logArq=ecomImportRows._arquivo||null;
   // trava de consistência: Order IDs (numero_pedido) já existentes na base
   var _existentes={};
-  ecomPedidosDoLojista().forEach(function(p){ if(p.numero_pedido) _existentes[String(p.numero_pedido).trim().toLowerCase()]=true; });
+  var _existNorm={};   // v1.0.1521: mesmo número com ou sem hífen/espaço (LU-159… = LU159…)
+  function _normNum(v){ return String(v||'').replace(/[^A-Za-z0-9]/g,'').toLowerCase(); }
+  ecomPedidosDoLojista().forEach(function(p){ if(p.numero_pedido){ _existentes[String(p.numero_pedido).trim().toLowerCase()]=true; var _nn=_normNum(p.numero_pedido); if(_nn.length>=8) _existNorm[_nn]=true; } });
   // numero cortado pelo Excel (15 digitos): indices pelo prefixo
   var _prefix15={}, _curtos={}, _cortados=[];
   ecomPedidosDoLojista().forEach(function(p){
@@ -67210,7 +67229,7 @@ async function ecomImportConfirm(){
         _existentes[_npk]=true; btnDup++; continue;
       }
     }
-    if(_npk && _existentes[_npk]){ btnDup++; continue; } // já está na base -> ignora (não duplica)
+    if(_npk && (_existentes[_npk] || (_normNum(_npk).length>=8 && _existNorm[_normNum(_npk)]))){ btnDup++; continue; } // já está na base -> ignora (não duplica)
     try{
       var ped=await dbInsert('ecom_pedidos',{company_id:cid,lojista_id:ecomLojistaId,numero_pedido:P.numero_pedido&&P.numero_pedido.indexOf('(sem-')===0?null:P.numero_pedido,
         canal:P.canal||null,destinatario_ref:P.destinatario_ref||null,destinatario_nome:P.destinatario_nome||null,destinatario_doc:P.destinatario_doc||null,
