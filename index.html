@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1521 | Gerado: 2026-12-14 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1522 | Gerado: 2026-12-14 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1521';
+const APP_VERSION='v1.0.1522';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -14820,7 +14820,8 @@ async function confirmarAutorizacao(id){
   const pedido=ge('auth-pedido')?.value||null;
   const data=ge('auth-data')?.value||hojeLocalISO();
   const _fa=(faturamento||[]).find(f=>f.id===id);
-  const _updA=(_fa&&_fa.faturado_em)?{numero_pedido_cliente:pedido,autorizado_em:data}:{status:'autorizado',numero_pedido_cliente:pedido,autorizado_em:data};   // v1.0.1521: fatura já faturada não volta para "autorizado"
+  const _updA=(_fa&&_fa.faturado_em)?{numero_pedido_cliente:pedido,autorizado_em:data}:{status:'autorizado',numero_pedido_cliente:pedido,autorizado_em:data};
+  if(_fa&&_fa.faturado_em&&['aprovado','enviado'].indexOf(_fa.status)>=0) _updA.status='faturado';   // v1.0.1522: faturada que voltou para aprovado/enviado segue para "Faturado" (ícone Anexar NFS-e), em vez de ficar sem próximo passo   // v1.0.1521: fatura já faturada não volta para "autorizado"
   await dbUpdate('faturamento',id,_updA);
   faturamento=faturamento.map(f=>f.id===id?{...f,..._updA}:f);
   ge('modal-autorizacao')?.remove();
@@ -18209,9 +18210,9 @@ function fatRascunhoAplicar(linhas,salvas,D){
 }
 function fatRascColigPend(D){ return ((D&&D.colig)||[]).filter(function(c){ return c.fatura&&!c.efetivada; }); }
 function fatRascPendTotal(D){ return D?(D.pend.operacao.length+D.pend.digitar.length+D.pend.conferir.length):0; }
-function fatRascBloqueio(D){
+function fatRascBloqueio(D,_semPeriodo){
   if(!D) return 'o rascunho ainda está sendo atualizado';
-  if(D.periodoAberto) return 'o período só termina em '+new Date(D.fim+'T00:00').toLocaleDateString('pt-BR');
+  if(D.periodoAberto&&!_semPeriodo) return 'o período só termina em '+new Date(D.fim+'T00:00').toLocaleDateString('pt-BR');
   if(!D.litragem&&fatRascPendTotal(D)) return 'faltam '+fatRascPendTotal(D)+' capa(s) do período';
   if(D.precisaExt&&!(D.ext&&!D.ext.provisorio)) return 'o extrato de armazenagem do período não foi fechado (Financeiro › Armazenagem)';
   var _cpd=fatRascColigPend(D); if(_cpd.length) return 'efetive antes a fatura da coligada '+_cpd.map(function(c){ return c.nome+' ('+(c.fatura.numero_fatura||'')+')'; }).join(', ')+', que compõe o mínimo';
@@ -18229,7 +18230,8 @@ function fatRascPainelHtml(D){
     +'<div style="color:var(--text2);font-size:12px">'+D.conf.length+' capa(s) conferida(s) somadas'+(ext?' · '+ext:'')+(D.lit?(' · '+(D.litManual?'litros digitados mantidos · no sistema: ':'')+D.lit.peds.length+' pedido(s) embarcado(s) · '+D.lit.litros.toLocaleString('pt-BR')+' L'):'')+'</div></div>'
     +'<button class="btn btn-sm" onclick="fatExtratoAbrir()">📊 Extrato da fatura</button>'
     +(t?'<button class="btn btn-sm" onclick="fatPendListaAbrir()">Ver capas pendentes</button>':'')
-    +((fatRascSoCapas(D)&&fatRascPodeForcar())?'<button class="btn btn-sm" style="color:var(--amber-text);border-color:var(--amber-text)" onclick="fatRascForcarModal()" title="Gestor: efetivar deixando as capas pendentes de fora, com motivo registrado">Efetivar com justificativa</button>':'')+'</div>';
+    +((fatRascSoCapas(D)&&fatRascPodeForcar())?'<button class="btn btn-sm" style="color:var(--amber-text);border-color:var(--amber-text)" onclick="fatRascForcarModal()" title="Gestor: efetivar deixando as capas pendentes de fora, com motivo registrado">Efetivar com justificativa</button>':'')
+    +((fatRascSoPeriodo(D)&&fatRascPodeForcar())?'<button class="btn btn-sm" style="color:var(--amber-text);border-color:var(--amber-text)" onclick="fatRascAnteciparModal()" title="Gestor: efetivar antes do fim do período, com motivo registrado">Efetivar antes do fim do período</button>':'')+'</div>';
 }
 async function fatRascunhoVivo(f){
   var box=ge('fat-rasc-painel'); if(!box) return;
@@ -18244,6 +18246,21 @@ async function fatRascunhoVivo(f){
     _fatPend=D; renderLinhasFatura(); recalcFatura();
     box.innerHTML=fatRascPainelHtml(D);
   }catch(e){ box.innerHTML='<div style="background:var(--red-bg);color:var(--red-text);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:13px">Não foi possível atualizar o rascunho: '+ecomEsc(e.message||e)+'</div>'; }
+}
+// v1.0.1522: a única trava é o período ainda aberto (sem capa pendente, extrato fechado, coligadas efetivadas) — gestor pode efetivar antes, com motivo
+function fatRascSoPeriodo(D){ return !!D&&!!D.periodoAberto&&!D.litragem&&!fatRascPendTotal(D)&&!fatRascBloqueio(D,true); }
+function fatRascAnteciparModal(){
+  var D=_fatPend; if(!D) return;
+  portModal('Efetivar antes do fim do período',
+    '<div style="font-size:12.5px;color:var(--text2);line-height:1.5">O período desta fatura só termina em <b>'+new Date(D.fim+'T00:00').toLocaleDateString('pt-BR')+'</b>. Ao efetivar agora, o que for movimentado até lá fica <b>fora desta fatura</b>. Use quando o cliente pediu o fechamento antecipado e não haverá mais movimento no período.</div>'
+    +'<div class="fg"><label class="fl">Motivo *</label><textarea class="fi" id="fat-antecipa-motivo" rows="3" placeholder="Ex.: cliente em férias coletivas, pediu a fatura da quinzena hoje; sem movimento até o fim do período"></textarea></div>',
+    'fatRascAnteciparExec()',{saveLabel:'Efetivar',width:'480px',z:450});
+}
+function fatRascAnteciparExec(){
+  var m=(ge('fat-antecipa-motivo')||{}).value; m=String(m||'').trim();
+  if(m.length<5){ portErr('Escreva o motivo.'); return; }
+  window._fatRascForca={motivo:m,antecipada:true,periodo_fim:_fatPend&&_fatPend.fim,por:(profile&&profile.full_name)||(cu&&cu.email)||'',em:new Date().toISOString(),fatura_id:faturaEditando&&faturaEditando.id};
+  portClose(); salvarFaturaAprovar();
 }
 function fatRascSoCapas(D){ return !!D&&!D.periodoAberto&&!D.litragem&&fatRascPendTotal(D)>0&&!(D.precisaExt&&!(D.ext&&!D.ext.provisorio))&&!fatRascColigPend(D).length; }
 function fatRascPodeForcar(){ return ['admin','adm','gestor'].indexOf(profile&&profile.role)>=0; }
@@ -18262,7 +18279,7 @@ function fatRascForcarExec(){
 function fatRascPodeEfetivar(){
   var f=faturaEditando; if(!f||f.status!=='rascunho') return true;
   var fo=window._fatRascForca;
-  if(fo&&fo.fatura_id===f.id&&fatRascSoCapas(_fatPend)&&fatRascPodeForcar()){ window._fatRascForca=null; var reg=Object.assign({},fo); delete reg.fatura_id; dbUpdate('faturamento',f.id,{efetivada_com_pendencia:reg}).catch(function(){}); return true; }
+  if(fo&&fo.fatura_id===f.id&&(fo.antecipada?fatRascSoPeriodo(_fatPend):fatRascSoCapas(_fatPend))&&fatRascPodeForcar()){ window._fatRascForca=null; var reg=Object.assign({},fo); delete reg.fatura_id; dbUpdate('faturamento',f.id,{efetivada_com_pendencia:reg}).catch(function(){}); return true; }
   var bl=fatRascBloqueio(_fatPend);
   if(bl){ showToast('Não dá para efetivar: '+bl+'.','red'); var b=ge('fat-rasc-painel'); if(b) b.scrollIntoView({behavior:'smooth',block:'center'}); return false; }
   return true;
