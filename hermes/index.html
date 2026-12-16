@@ -102,7 +102,7 @@ td.r,th.r{text-align:right}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 "use strict";
-const VERSAO = "0.3.1";
+const VERSAO = "0.3.2";
 const SB_URL = "https://mqupayspzrwfxbzkcnlo.supabase.co";
 const SB_KEY = "sb_publishable_2-suw8lnB88EvrUL-R4Dtg_-STpc3BU";
 const sb = window.supabase.createClient(SB_URL, SB_KEY);
@@ -127,7 +127,7 @@ const S = {
   lanc: [], ciclos: [], rec: [], pend: [], ent: [], contas: [], lotes: [], abertos: [], docs: [],
   docMes: hoje.getFullYear() + "-" + String(hoje.getMonth() + 1).padStart(2, "0"), docTipo: "todos",
   erro: "", aviso: "", editando: null,
-  modulo: "financeiro", casa: [], extrato: [], receitas: [], agPessoas: [], agCal: [], agEventos: [], agFiltro: [],
+  modulo: "financeiro", casa: [], previsao: [], extrato: [], receitas: [], agPessoas: [], agCal: [], agEventos: [], agFiltro: [],
   agMes: new Date(hoje.getFullYear(), hoje.getMonth(), 1)
 };
 const TIPOS_DOC = { nfse: "NFS-e", guia: "Guia", boleto: "Boleto", comprovante: "Comprovante", extrato: "Extrato", outro: "Outro" };
@@ -181,6 +181,7 @@ async function carregar() {
     const m0 = iso(S.comp), m1 = iso(new Date(S.comp.getFullYear(), S.comp.getMonth() + 1, 1));
     const a0 = iso(new Date(S.agMes.getFullYear(), S.agMes.getMonth() - 1, 20)), a1 = iso(new Date(S.agMes.getFullYear(), S.agMes.getMonth() + 1, 15));
     S.casa = await q(sb.from("fin_financiamento").select("*").gt("amortizacao_extra", 0).order("competencia"));
+    S.previsao = await q(sb.from("fin_previsao").select("*").eq("ano", 2027).order("competencia").order("id"));
     [S.extrato, S.receitas, S.agPessoas, S.agCal, S.agEventos] = await Promise.all([
       q(sb.from("fin_extrato").select("*").gte("data", m0).lt("data", m1).order("data").order("id")),
       q(sb.from("fin_receitas_pj").select("*").order("competencia", { ascending: false }).limit(24)),
@@ -634,6 +635,41 @@ function telaCasa() {
     h("div", { class: "card form" }, fComp, fValor, h("button", { class: "pri", onclick: lancar }, "Lançar")));
 }
 
+/* ---------- Previsto de receitas 2027 ---------- */
+function telaPrevisto() {
+  const P = (S.previsao || []).map(p => ({ ...p, valor: Number(p.valor) }));
+  const inte = v => "R$ " + Math.round(v).toLocaleString("pt-BR");
+  const soma = f => P.filter(f).reduce((t, p) => t + p.valor, 0);
+  const caixa = soma(p => p.destino === "caixa"), casa = soma(p => p.destino === "casa"), total = caixa + casa;
+  const pagoCasa = S.casa.reduce((t, c) => t + Number(c.amortizacao_extra), 0);
+  let saldo = CASA_EMPRESTIMO - pagoCasa;
+  const saldoIni = saldo, saldoFim = saldoIni - casa;
+  const tdr = (v, est) => h("td", { class: "r", style: est || "" }, v);
+  const tot = "font-weight:500;background:var(--side)";
+  const meses = [];
+  for (let m = 1; m <= 12; m++) {
+    const c = "2027-" + String(m).padStart(2, "0") + "-01";
+    const cx = soma(p => p.competencia === c && p.destino === "caixa"), cs = soma(p => p.competencia === c && p.destino === "casa");
+    saldo -= cs; meses.push([MESES[m - 1].slice(0, 3).replace(/^./, x => x.toUpperCase()), cx, cs, saldo]);
+  }
+  const orig = {};
+  P.forEach(p => { const k = p.descricao + "|" + p.destino; orig[k] = orig[k] || { d: p.descricao, dest: p.destino, st: p.status, v: 0 }; orig[k].v += p.valor; });
+  return h("div", {},
+    tiles([["Total previsto", inte(total)], ["Caixa", inte(caixa)], ["Abate a casa", inte(casa)], ["Saldo da casa em dez/27", inte(saldoFim)]]),
+    h("h2", {}, "Por origem"),
+    h("div", { class: "card scroll" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Receita"), h("th", {}, "Destino"), h("th", { class: "r" }, "Valor"))),
+      h("tbody", {}, Object.values(orig).map(o => h("tr", {},
+          h("td", {}, o.d + (o.st === "a confirmar" ? " (a confirmar)" : "")), h("td", {}, o.dest === "casa" ? "Abate a casa" : "Caixa"), tdr(brl(o.v)))),
+        h("tr", {}, h("td", { colspan: 2, style: tot }, "Total"), tdr(brl(total), tot))))),
+    h("h2", {}, "Mês a mês"),
+    h("div", { class: "card scroll" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Mês"), h("th", { class: "r" }, "Caixa"), h("th", { class: "r" }, "Abate a casa"), h("th", { class: "r" }, "Saldo da casa"))),
+      h("tbody", {}, meses.map(r => h("tr", {}, h("td", {}, r[0]), tdr(brl(r[1])), tdr(brl(r[2])), tdr(brl(r[3])))),
+        h("tr", {}, h("td", { style: tot }, "Total"), tdr(brl(caixa), tot), tdr(brl(casa), tot), tdr(brl(saldoFim), tot))))),
+    h("p", { class: "sub" }, "Cenário sem projeto novo. Saldo da casa sem juros, partindo de " + brl(saldoIni) + ". O 40% do VERUS de Salto está em avaliação pelos acionistas (reunião de 16/12/2026); os 10% de Itu seguem sobre o resultado final."));
+}
+
 /* ---------- Agenda ---------- */
 function expandir(ev, ini, fim) {
   const out = [];
@@ -731,11 +767,11 @@ function telaAgenda() {
 const MODULOS = {
   financeiro: { nome: "Financeiro", icone: "cash", grupos: [
     ["Financeiro", [["recebimento", "Recebimento", "arrow-down-circle"], ["pagamentos", "Pagamentos", "receipt"], ["contas", "Contas", "list-details"], ["extratos", "Extratos", "building-bank"], ["documentos", "Documentos", "folder"], ["recorrentes", "Recorrentes", "repeat"], ["pendencias", "Pendências", "alert-circle"]]],
-    ["Patrimônio", [["casa", "Dívida da casa", "home"]]],
+    ["Patrimônio", [["casa", "Dívida da casa", "home"], ["previsto", "Previsto 2027", "chart-bar"]]],
     ["Rotinas", [["nfse", "NFS-e", "file-invoice"], ["contador", "Contador", "mail"]]]] },
   agenda: { nome: "Agenda", icone: "calendar", grupos: [["Agenda", [["agenda", "Calendário", "calendar-month"]]]] }
 };
-const TITULOS = { recebimento: "Recebimento", pagamentos: "Pagamentos", contas: "Contas", extratos: "Extratos", documentos: "Documentos", recorrentes: "Recorrentes", pendencias: "Pendências", nfse: "NFS-e", contador: "Pacote do contador", agenda: "Calendário", casa: "Dívida da casa" };
+const TITULOS = { recebimento: "Recebimento", pagamentos: "Pagamentos", contas: "Contas", extratos: "Extratos", documentos: "Documentos", recorrentes: "Recorrentes", pendencias: "Pendências", nfse: "NFS-e", contador: "Pacote do contador", agenda: "Calendário", casa: "Dívida da casa", previsto: "Previsto de receitas 2027" };
 
 function irPara(mod, aba) { S.modulo = mod; S.aba = aba; S.erro = ""; desenhar(); }
 
@@ -743,10 +779,10 @@ function desenhar() {
   const app = document.getElementById("app");
   if (!S.user) return app.replaceChildren(telaLogin());
   if (!S.membro) return app.replaceChildren(telaSemAcesso());
-  const telas = { recebimento: telaRecebimento, contas: telaContas, pagamentos: telaPagamentos, documentos: telaDocumentos, recorrentes: telaRecorrentes, pendencias: telaPendencias, extratos: telaExtratos, nfse: telaNfse, contador: telaContador, agenda: telaAgenda, casa: telaCasa };
+  const telas = { recebimento: telaRecebimento, contas: telaContas, pagamentos: telaPagamentos, documentos: telaDocumentos, recorrentes: telaRecorrentes, pendencias: telaPendencias, extratos: telaExtratos, nfse: telaNfse, contador: telaContador, agenda: telaAgenda, casa: telaCasa, previsto: telaPrevisto };
   const mod = MODULOS[S.modulo];
   const comMes = ["recebimento", "contas", "extratos", "contador"].includes(S.aba);
-  const comFiltro = S.modulo === "financeiro" && !["pendencias", "nfse", "contador", "extratos", "casa"].includes(S.aba);
+  const comFiltro = S.modulo === "financeiro" && !["pendencias", "nfse", "contador", "extratos", "casa", "previsto"].includes(S.aba);
 
   const rail = h("nav", { class: "rail", "aria-label": "Módulos" },
     h("div", { class: "logo", title: "Hermes v" + VERSAO }, "H"),
