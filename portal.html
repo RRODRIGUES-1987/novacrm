@@ -3195,7 +3195,7 @@ var qrcode = function() {
    Tema claro do VERUS. Home estilo internet banking.
    Sem SUPABASE_URL configurada, roda em MODO DEMONSTRAÇÃO (memória).
    ===================================================================== */
-const PORTAL_VERSION = 'v1.8.40';   // v1.8.40: OS da MKLOG em Pedidos em andamento — coluna própria com filtro, busca da coluna Pedido acha pela OS e coluna OS no Exportar; só aparece quando a OS difere do nº do pedido (CH-0120, CASCO) · v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
+const PORTAL_VERSION = 'v1.8.41';   // v1.8.41: Indicadores — pico e aging na unidade de armazenagem do cliente (caixas na CASCO, não pallets) e volumes expedidos por mês, com as unidades (pedido da Claudia, controle operacional) · v1.8.40: OS da MKLOG em Pedidos em andamento — coluna própria com filtro, busca da coluna Pedido acha pela OS e coluna OS no Exportar; só aparece quando a OS difere do nº do pedido (CH-0120, CASCO) · v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
 // (v1.8.35)   // v1.8.35: Biobalance — nota do SAP vale como faturado ("aguardando coleta · faturado"), agendamento pelo romaneio (em lote), DANFE/XML, rastreio e etiqueta dos Correios no quadro de pedidos   // v1.8.34: planilha de pedidos não diz mais "concluído" quando algum pedido falhou   // v1.8.33: aging do estoque em barras, com percentual do total e quantidade   // v1.8.32: NFs de cobertura viram submenu do Estoque; produto com cobertura pendente fica com a linha destacada
 // const PORTAL_VERSION_ANT = 'v1.8.31';   // v1.8.31: indicadores fecham no dia anterior; veículos retidos agora ficam em Agendamentos
 //   // v1.8.22: NF com diferença só de volumes fica laranja e aceita carta de correção (CC-e)
@@ -6175,13 +6175,17 @@ function showDone(kind, protocolo, msg){
     const ag=m.aging||[0,0,0,0], agT=ag.reduce((a,b)=>a+(+b||0),0), p90=kpiPct(+ag[3]||0,agT), pz=kpiPct(+m.no_prazo||0,+m.exped||0);
     const card=(v,l,s,cor)=>`<div style="background:var(--hover);border-radius:10px;padding:10px 14px"><b style="display:block;font-size:21px;${cor?'color:'+cor:''}">${v}</b><span class="hint">${l}</span>${s?'<br>'+s:''}</div>`;
     const cores=['#0F6E56','#1D9E75','#BA7517','#A32D2D'], faixas=['até 30 dias','31 a 60','61 a 90','acima de 90'];
+    const un=String(K.unidade||'Pallets').toLowerCase();   // v1.8.41: unidade de armazenagem do cliente (sem o campo novo, fica "pallets" como antes)
+    const temVol=M.some(x=>+x.exped_vol>0);                // v1.8.41: volumes expedidos só para quem tem volume calculado nos pedidos
     const linhas=[
-      ['Pico de armazenagem (pallets)', x=>nBR(x.pico), null, x=>+x.pico||0, v=>nBR(Math.round(v))],
+      ['Pico de armazenagem ('+un+')', x=>nBR(x.pico), null, x=>+x.pico||0, v=>nBR(Math.round(v))],
       ['TMO sem abono', x=>kpiHm(x.tmo_bruto), null, x=>x.tmo_bruto==null?null:+x.tmo_bruto, v=>kpiHm(v)],
       ['TMO com abono', x=>kpiHm(x.tmo_abono), null, x=>x.tmo_abono==null?null:+x.tmo_abono, v=>kpiHm(v)],
       ['Veículos atendidos', x=>nBR(x.veic), x=>+x.veic||0, x=>+x.veic||0, v=>nBR(Math.round(v))],
       ['Recebimentos concluídos', x=>nBR(x.receb), x=>+x.receb||0, x=>+x.receb||0, v=>nBR(Math.round(v))],
       ['Pedidos expedidos', x=>nBR(x.exped), x=>+x.exped||0, x=>+x.exped||0, v=>nBR(Math.round(v))],
+      ...(temVol?[['Volumes expedidos', x=>nBR(x.exped_vol), x=>+x.exped_vol||0, x=>+x.exped_vol||0, v=>nBR(Math.round(v))],
+                  ['Unidades expedidas', x=>nBR(x.exped_un), x=>+x.exped_un||0, x=>+x.exped_un||0, v=>nBR(Math.round(v))]]:[]),
       ['Expedidos no prazo', x=>{ const p=kpiPct(+x.no_prazo||0,+x.exped||0); return p==null?'—':kpiDec(p)+'%'; }, null, x=>kpiPct(+x.no_prazo||0,+x.exped||0), v=>kpiDec(v)+'%'],
       ['NCs abertas', x=>nBR(x.nc_abertas), x=>+x.nc_abertas||0, x=>+x.nc_abertas||0, v=>kpiDec(v)],
       ['NCs encerradas', x=>nBR(x.nc_encerradas), x=>+x.nc_encerradas||0, x=>+x.nc_encerradas||0, v=>kpiDec(v)],
@@ -6194,10 +6198,11 @@ function showDone(kind, protocolo, msg){
         <span class="hint">${state.kpiTodas!==false&&K.master?'Soma das '+((K.plantas||[]).length)+' plantas do grupo. Para ver outra planta sozinha, troque a empresa no topo.':''}</span></div>
       <div class="hint" style="margin-bottom:12px">Dados fechados até <b>${K.ate?dBR(K.ate):'ontem'}</b> (dia anterior). Para o que está acontecendo agora, veja <a href="#" onclick="showScreen('agd');return false" style="color:#1e40af">Agendamentos</a>.</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px">
-        ${card(nBR(m.pico),'pico de armazenagem (pallets)',`<small class="hint">em ${m.pico_dia?dBR(m.pico_dia):'—'}</small>`)}
+        ${card(nBR(m.pico),'pico de armazenagem ('+un+')',`<small class="hint">em ${m.pico_dia?dBR(m.pico_dia):'—'}</small>`)}
         ${card(kpiHm(m.tmo_bruto),'TMO sem abono',`<small class="hint">com abono: <b>${kpiHm(m.tmo_abono)}</b></small><br>`+varia(m.tmo_bruto==null?null:+m.tmo_bruto, ant&&ant.tmo_bruto!=null?+ant.tmo_bruto:null, true))}
         ${card(nBR(m.veic),'veículos atendidos',`<small class="hint">${nBR(m.veic_desc)} recebimentos · ${nBR(m.veic_carga)} expedições</small>`)}
         ${card(nBR(m.exped),'pedidos expedidos',varia(+m.exped,ant?+ant.exped:null,false))}
+        ${temVol?card(nBR(m.exped_vol),'volumes expedidos',`<small class="hint">${nBR(m.exped_un)} unidades</small><br>`+varia(+m.exped_vol||0,ant?(+ant.exped_vol||0):null,false)):''}
         ${card(pz==null?'—':kpiDec(pz)+'%','expedidos no prazo',`<small class="hint">${nBR((+m.exped||0)-(+m.no_prazo||0))} fora do prazo</small>`)}
         ${card(nBR(m.receb),'recebimentos concluídos',varia(+m.receb,ant?+ant.receb:null,false))}
         ${card(nBR(m.nc_abertas)+' / '+nBR(m.nc_encerradas),'NCs abertas / encerradas',`<small class="hint">tratativa média ${m.nc_dias==null?'—':kpiDec(m.nc_dias)+' dia(s)'}</small>`)}
@@ -6210,12 +6215,12 @@ function showDone(kind, protocolo, msg){
             <tr><td style="${td};text-align:left">Expedição</td><td style="${td}">${nBR(m.veic_carga)}</td><td style="${td}">${kpiHm(m.tmo_carga_bruto)}</td><td style="${td}"><b>${kpiHm(m.tmo_carga_abono)}</b></td></tr>
             <tr><td style="${td};text-align:left"><b>Total</b></td><td style="${td}"><b>${nBR(m.veic)}</b></td><td style="${td}"><b>${kpiHm(m.tmo_bruto)}</b></td><td style="${td}"><b>${kpiHm(m.tmo_abono)}</b></td></tr></tbody></table></div>
           <div class="hint" style="margin-top:6px">Sem abono: da chegada à saída. Com abono: desconta a chegada antes do horário de check-in e o tempo parado em ocorrências com abono (veja o quadro de ocorrências do mês). ${nBR(m.veic_com_abono)} veículo(s) tiveram abono no mês.</div></div>
-        <div><div class="hint" style="margin-bottom:6px">Aging do estoque em pallets · posição de ${m.parcial?(m.ate?dBR(m.ate):'ontem'):'fim de '+kpiMesNome(m.mes,true)}</div>
+        <div><div class="hint" style="margin-bottom:6px">Aging do estoque em ${un} · posição de ${m.parcial?(m.ate?dBR(m.ate):'ontem'):'fim de '+kpiMesNome(m.mes,true)}</div>
           <div style="display:grid;gap:10px">${(()=>{ const mx=Math.max(1,...ag.map(v=>+v||0)); return ag.map((v,i)=>{ const p=agT?(+v/agT*100):0, w=(+v||0)/mx*100;
             return `<div style="display:grid;grid-template-columns:92px minmax(0,1fr) 128px;gap:10px;align-items:center;font-size:13px"><span>${faixas[i]}</span>
               <div style="background:var(--hover);border-radius:6px;height:26px;overflow:hidden"><div style="width:${w}%;min-width:${+v?3:0}px;height:100%;background:${cores[i]};border-radius:6px"></div></div>
               <span style="text-align:right;white-space:nowrap"><b style="font-size:15px">${kpiDec(p)}%</b> <span class="hint">· ${nBR(v)}</span></span></div>`; }).join(''); })()}</div>
-          <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="hint">Total em estoque</span><span><b>${nBR(agT)}</b> <span class="hint">pallets · 100%</span></span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="hint">Total em estoque</span><span><b>${nBR(agT)}</b> <span class="hint">${un} · 100%</span></span></div>
           <div class="hint" style="margin-top:6px">${p90==null?'':kpiDec(p90)+'% do estoque está há mais de 90 dias armazenado.'}</div></div>
       </div>
       ${(()=>{ const O=m.ocorrencias||[]; if(!O.length) return ''; const tn=O.reduce((a,x)=>a+(+x.n||0),0), tm=O.reduce((a,x)=>a+(+x.min||0),0), ta=O.filter(x=>x.abona).reduce((a,x)=>a+(+x.min||0),0);
