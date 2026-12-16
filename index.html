@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1525 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1526 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1525';
+const APP_VERSION='v1.0.1526';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -6393,6 +6393,7 @@ function crValorIntegral(cr){   // mesma regra da baixa de um título: cliente q
   var imp=(fat&&String(cr.documento_tipo||'nf')!=='nd')?Number(fat.iss_valor||0):0;   // v1.0.1250: a retenção na fonte é só do ISS
   var retem=!!(cli&&cli.cr_retem_imposto===true&&imp>0);
   var bruto=Number(cr.valor||0);
+  if(retem&&Number(cr.valor_retido||0)>0) return {valor:bruto,retido:null,liquido:true};   // v1.0.1526: título que já nasceu líquido não desconta o ISS de novo (mesma regra da baixa de um título, v1.0.1310)
   return retem?{valor:Math.round((bruto-imp)*100)/100,retido:imp,liquido:true}:{valor:bruto,retido:null,liquido:false};
 }
 async function crBaixarUm(cr,dataPgto){
@@ -30368,7 +30369,14 @@ function crTituloRotulo(cr,fat){
 }
 function abrirCRPeriodo(clienteId, datas){
   const dataArr=datas.split(',');
-  const crs=contasReceber.filter(cr=>(cr.cliente_id===clienteId)&&dataArr.includes(cr.vencimento));
+  // v1.0.1526: mesma regra da grade — data do eixo (pagamento/vencimento ou competência) levada ao próximo dia útil; antes o título que vencia no fim de semana somava na célula e não aparecia aqui
+  const crs=contasReceber.filter(cr=>{
+    if(cr.cliente_id!==clienteId) return false;
+    const ds=crDataStr(cr); if(!ds) return false;
+    const v=new Date(ds+'T00:00');
+    if(v.getFullYear()!==crPeriodo.ano||v.getMonth()!==crPeriodo.mes) return false;
+    return dataArr.includes(crProxDiaUtil(ds));
+  });
   if(!crs.length)return;
   const cli=clientes.find(c=>c.id===clienteId);
   const old=ge('modal-cr-dia');if(old)old.remove();
