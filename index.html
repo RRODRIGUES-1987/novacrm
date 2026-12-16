@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1526 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1527 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1526';
+const APP_VERSION='v1.0.1527';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -15223,18 +15223,30 @@ function registrarNFSe(id){
   let _nfsM=[]; try{ _nfsM=Array.isArray(_fm&&_fm.nfs)?_fm.nfs:JSON.parse((_fm&&_fm.nfs)||'[]'); }catch(e){ _nfsM=[]; }
   const _pend=_nfsM.length>1?_nfsM.filter(x=>!x.nfse_numero):[];
   const _seqSel=_pend.length?`<div class="fg"><label class="fl">Qual nota</label><select class="fi" id="nfse-seq">${_pend.map(x=>`<option value="${x.seq}">NF ${x.seq} de ${_nfsM.length} — ${fmtV(x.total)}${x.pedido?' · ped. '+tgEsc(x.pedido):''}</option>`).join('')}</select></div>`:'';
+  // v1.0.1527: a tela mostra os valores da fatura e os títulos, e deixa conferir/alterar o vencimento (com observação)
+  const _resN=nfseResumoHtml(_fm);
+  const _vencN=(_fm&&!_pend.length)?nfseVencBase(_fm,hojeLocalISO()):null;
+  const _vencHtml=_vencN?`<div class="fg"><label class="fl">Vencimento dos títulos</label>
+      <input class="fi" id="nfse-venc" type="date" value="${_vencN.base}" data-base="${_vencN.base}">
+      <div id="nfse-venc-calc" style="font-size:11.5px;color:var(--text3);margin-top:3px">${nfseVencTexto(_vencN)}</div>
+    </div>
+    <div class="fg"><label class="fl">Observação do vencimento <span style="color:var(--text3);font-weight:400">(obrigatória se alterar a data)</span></label>
+      <textarea class="fi" id="nfse-venc-obs" rows="2" style="resize:vertical" placeholder="ex.: condição de pagamento acordada com o cliente">${tgEsc((_fm&&_fm.vencimento_ajuste_motivo)||'')}</textarea>
+    </div>`:'';
   const modal=document.createElement('div');
   modal.id='modal-nfse';
   modal.style.cssText='position:fixed;inset:0;z-index:400;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.4)';
-  modal.innerHTML=`<div style="background:var(--bg);border-radius:14px;padding:20px;width:380px;max-width:90vw;box-shadow:0 8px 32px rgba(0,0,0,0.18)">
-    <div style="font-size:15px;font-weight:600;margin-bottom:16px">Registrar NFS-e</div>
+  modal.innerHTML=`<div style="background:var(--bg);border-radius:14px;padding:20px;width:440px;max-width:92vw;max-height:92vh;overflow:auto;box-shadow:0 8px 32px rgba(0,0,0,0.18)">
+    <div style="font-size:15px;font-weight:600;margin-bottom:${_resN?'4':'16'}px">Registrar NFS-e</div>
+    ${_resN}
     ${_seqSel}
     <div class="fg"><label class="fl">Número da NFS-e</label>
       <input class="fi" id="nfse-num" placeholder="Ex: 000123">
     </div>
     <div class="fg"><label class="fl">Data emissão</label>
-      <input class="fi" id="nfse-data" type="date" value="${hojeLocalISO()}">
+      <input class="fi" id="nfse-data" type="date" value="${hojeLocalISO()}" onchange="nfseVencRecalc('${id}')">
     </div>
+    ${_vencHtml}
     <div class="fg"><label class="fl">PDF da NFS-e <span style="color:var(--text3);font-weight:400">(opcional)</span></label>
       <input type="file" id="nfse-pdf" accept="application/pdf" class="fi" style="padding:6px">
     </div>
@@ -15246,6 +15258,39 @@ function registrarNFSe(id){
   document.body.appendChild(modal);
 }
 
+// v1.0.1527: apoio da tela "Registrar NFS-e"
+function nfseVencBase(f,data){   // calculado pela regra a partir da data da nota; vencimento já alterado na emissão (com motivo) é mantido
+  var calc=feVencimento(f,data);
+  var mantido=!!(f.vencimento_ajuste_motivo&&f.vencimento);
+  return {calc:calc, mantido:mantido, base:mantido?String(f.vencimento).slice(0,10):calc};
+}
+function nfseVencTexto(v){
+  var d=function(x){return new Date(x+'T00:00').toLocaleDateString('pt-BR');};
+  return 'calculado pela regra: <b>'+d(v.calc)+'</b>'+(v.mantido?' · alterado na emissão para <b>'+d(v.base)+'</b>':' (a partir da data da NFS-e)');
+}
+function nfseVencRecalc(id){
+  var f=(faturamento||[]).find(function(x){return x.id===id;}), el=ge('nfse-venc'); if(!f||!el) return;
+  var v=nfseVencBase(f,(ge('nfse-data')||{}).value||hojeLocalISO());
+  if(el.value===el.dataset.base) el.value=v.base;   // só acompanha a data da nota se o vencimento não foi mexido à mão
+  el.dataset.base=v.base;
+  var t=ge('nfse-venc-calc'); if(t) t.innerHTML=nfseVencTexto(v);
+}
+function nfseResumoHtml(f){
+  if(!f) return '';
+  var dt=function(x){return x?new Date(String(x).slice(0,10)+'T00:00').toLocaleDateString('pt-BR'):'';};
+  var kv=function(k,v,forte){return '<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0'+(forte?';border-top:1px solid var(--border);margin-top:4px;padding-top:6px;font-weight:600':'')+'"><span style="color:var(--text2)">'+k+'</span><span>'+v+'</span></div>';};
+  var per=(f.periodo_inicio&&f.periodo_fim)?dt(f.periodo_inicio)+' a '+dt(f.periodo_fim):'';
+  var nd=Number(f.nd_valor||0), iss=Number(f.iss_valor||0), tot=Number(f.total||0);
+  var h='<div style="font-size:12px;color:var(--text2);margin-bottom:10px">'+tgEsc([f.numero_fatura,f.cliente_nome,per].filter(Boolean).join(' · '))+'</div>'
+    +'<div style="background:var(--bg2);border:1px solid var(--border);border-radius:9px;padding:9px 12px;font-size:12.5px;margin-bottom:12px">'
+    +(Number(f.subtotal||0)>0?kv('Serviços',fmtV(f.subtotal)):'')+(iss>0?kv('ISS',fmtV(iss)):'')+(nd>0?kv('Nota de Débito',fmtV(nd)):'')+kv('Total da fatura',fmtV(tot),true);
+  var tit=(typeof contasReceber!=='undefined'&&contasReceber||[]).filter(function(c){return c.fatura_id===f.id;});
+  if(tit.length) h+='<div style="margin-top:8px;font-size:11.5px;color:var(--text3)">Títulos a receber</div>'+tit.map(function(c){
+    var pago=c.status==='pago'||c.status==='pago_atraso';
+    return kv((String(c.documento_tipo||'nf')==='nd'?'ND':'NF')+(c.documento_numero?' '+tgEsc(c.documento_numero):'')+' · venc. '+dt(c.vencimento)+(pago?' · recebido':''),fmtV(c.valor));
+  }).join('');
+  return h+'</div>';
+}
 async function confirmarNFSe(id){
   const _selSeq=ge('nfse-seq'); if(_selSeq) return confirmarNFSeMulti(id,_selSeq.value);
   const num=ge('nfse-num')?.value;
@@ -15267,6 +15312,15 @@ async function confirmarNFSe(id){
       : dtNfse.toISOString().slice(0,10);
   }
 
+  // v1.0.1527: vencimento informado na tela diferente do sugerido exige observação e fica registrado como ajuste
+  const _vencCalcN=vencimento;
+  const _vencSugN=(f&&f.vencimento_ajuste_motivo&&f.vencimento)?String(f.vencimento).slice(0,10):vencimento;
+  const _vencInfN=(ge('nfse-venc')&&ge('nfse-venc').value)||'';
+  let _vencAjN=null;
+  if(_vencInfN&&_vencInfN!==_vencSugN){
+    _vencAjN=String((ge('nfse-venc-obs')||{}).value||'').trim();
+    if(!_vencAjN){ alert('Informe a observação com o motivo da alteração do vencimento.'); const _o=ge('nfse-venc-obs'); if(_o)_o.focus(); return; }
+  }
   // PDF opcional
   let _pdfUrl=null;
   const _arq=ge('nfse-pdf')&&ge('nfse-pdf').files&&ge('nfse-pdf').files[0];
@@ -15274,7 +15328,9 @@ async function confirmarNFSe(id){
   // v1.0.1027: vencimento alterado na emissão (com motivo) é mantido
   const _vencMantido=!!(f&&f.vencimento_ajuste_motivo&&f.vencimento);
   if(_vencMantido) vencimento=f.vencimento;
+  if(_vencAjN) vencimento=_vencInfN;
   const _updN={status:'nfse_emitida',nfse_numero:num,nfse_em:data,vencimento};
+  if(_vencAjN){ _updN.vencimento_calculado=_vencCalcN; _updN.vencimento_ajuste_motivo=_vencAjN; _updN.vencimento_ajuste_por=cu.id; _updN.vencimento_ajuste_em=new Date().toISOString(); }
   if(_pdfUrl)_updN.nfse_pdf_url=_pdfUrl;
   const _eraFaturado=f&&f.status==='faturado';
   await dbUpdate('faturamento',id,_updN);
@@ -15292,7 +15348,7 @@ async function confirmarNFSe(id){
     }
   }
   await criarLancamentoCR(id);   // cobre fatura antiga (sem titulos) — nao duplica
-  alert(`NFS-e registrada! Vencimento ${_vencMantido?'mantido (alterado na emissão)':'calculado'}: ${new Date(vencimento+'T00:00').toLocaleDateString('pt-BR')}`);
+  alert(`NFS-e registrada! Vencimento ${_vencAjN?'alterado (observação registrada)':_vencMantido?'mantido (alterado na emissão)':'calculado'}: ${new Date(vencimento+'T00:00').toLocaleDateString('pt-BR')}`);
   render();
 }
 
