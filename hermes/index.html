@@ -102,7 +102,7 @@ td.r,th.r{text-align:right}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 "use strict";
-const VERSAO = "0.3.0";
+const VERSAO = "0.3.1";
 const SB_URL = "https://mqupayspzrwfxbzkcnlo.supabase.co";
 const SB_KEY = "sb_publishable_2-suw8lnB88EvrUL-R4Dtg_-STpc3BU";
 const sb = window.supabase.createClient(SB_URL, SB_KEY);
@@ -127,7 +127,7 @@ const S = {
   lanc: [], ciclos: [], rec: [], pend: [], ent: [], contas: [], lotes: [], abertos: [], docs: [],
   docMes: hoje.getFullYear() + "-" + String(hoje.getMonth() + 1).padStart(2, "0"), docTipo: "todos",
   erro: "", aviso: "", editando: null,
-  modulo: "financeiro", extrato: [], receitas: [], agPessoas: [], agCal: [], agEventos: [], agFiltro: [],
+  modulo: "financeiro", casa: [], extrato: [], receitas: [], agPessoas: [], agCal: [], agEventos: [], agFiltro: [],
   agMes: new Date(hoje.getFullYear(), hoje.getMonth(), 1)
 };
 const TIPOS_DOC = { nfse: "NFS-e", guia: "Guia", boleto: "Boleto", comprovante: "Comprovante", extrato: "Extrato", outro: "Outro" };
@@ -180,6 +180,7 @@ async function carregar() {
     ]);
     const m0 = iso(S.comp), m1 = iso(new Date(S.comp.getFullYear(), S.comp.getMonth() + 1, 1));
     const a0 = iso(new Date(S.agMes.getFullYear(), S.agMes.getMonth() - 1, 20)), a1 = iso(new Date(S.agMes.getFullYear(), S.agMes.getMonth() + 1, 15));
+    S.casa = await q(sb.from("fin_financiamento").select("*").gt("amortizacao_extra", 0).order("competencia"));
     [S.extrato, S.receitas, S.agPessoas, S.agCal, S.agEventos] = await Promise.all([
       q(sb.from("fin_extrato").select("*").gte("data", m0).lt("data", m1).order("data").order("id")),
       q(sb.from("fin_receitas_pj").select("*").order("competencia", { ascending: false }).limit(24)),
@@ -592,6 +593,47 @@ function telaContador() {
     h("p", { class: "sub" }, "Quando o pacote estiver completo, peça no chat: \"Hermes, manda o pacote do contador\". O envio direto daqui entra junto com a integração do Gmail."));
 }
 
+/* ---------- Dívida da casa ---------- */
+const CASA_EMPRESTIMO = 1400000;
+function telaCasa() {
+  const pagos = S.casa.map(c => ({ comp: c.competencia, valor: Number(c.amortizacao_extra) }));
+  const total = pagos.reduce((t, p) => t + p.valor, 0);
+  const saldo = CASA_EMPRESTIMO - total;
+  const pct = total / CASA_EMPRESTIMO * 100;
+  const rotulo = c => MESES[Number(c.slice(5, 7)) - 1].slice(0, 3).replace(/^./, x => x.toUpperCase()) + "/" + c.slice(2, 4);
+  const origem = c => c.slice(5, 7) === "12" ? "13º e 14º de " + c.slice(0, 4) : "Amortização extra";
+  const inte = v => "R$ " + Math.round(v).toLocaleString("pt-BR");
+  const fComp = h("input", { type: "month", value: mesISO(hoje), "aria-label": "Mês" });
+  const fValor = h("input", { placeholder: "Valor da amortização", inputmode: "decimal" });
+  const lancar = async () => {
+    const v = numero(fValor.value);
+    if (!fComp.value || !(v > 0)) { S.erro = "Informe o mês e o valor."; return desenhar(); }
+    const comp = fComp.value + "-01";
+    const ja = S.casa.find(c => c.competencia === comp);
+    if (!confirm("Lançar " + brl(v) + " de amortização em " + rotulo(comp) + (ja ? " (substitui " + brl(ja.amortizacao_extra) + ")" : "") + "?")) return;
+    try {
+      const r = await q(sb.from("fin_financiamento").update({ amortizacao_extra: v }).eq("competencia", comp).select());
+      if (!r || !r.length) await q(sb.from("fin_financiamento").insert({ competencia: comp, prestacao: 0, amortizacao_extra: v }));
+    } catch (e) {}
+    carregar();
+  };
+  const linha = (a, b, est) => h("tr", {}, h("td", { style: est || "" }, a), h("td", { class: "r", style: est || "" }, b));
+  return h("div", {},
+    tiles([["Saldo a pagar", inte(saldo)], ["Já pago", inte(total)], ["Quitado", pct.toFixed(1).replace(".", ",") + "%"]]),
+    h("div", { style: "height:8px;border-radius:4px;background:var(--sel);overflow:hidden;margin:-4px 0 16px" }, h("div", { style: "height:100%;background:var(--brand);width:" + Math.min(100, pct).toFixed(1) + "%" })),
+    h("div", { class: "card" }, h("table", {}, h("tbody", {},
+      linha("Empréstimo", brl(CASA_EMPRESTIMO)),
+      linha("(−) Amortizações pagas", "− " + brl(total), "color:var(--ok)"),
+      linha("Saldo a pagar", brl(saldo), "font-weight:500;font-size:15px;border-bottom:3px double var(--bd2)")))),
+    h("h2", {}, "Amortizações pagas"),
+    h("div", { class: "card scroll" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Mês"), h("th", {}, "Origem"), h("th", { class: "r" }, "Valor"))),
+      h("tbody", {}, pagos.map(p => h("tr", {}, h("td", {}, rotulo(p.comp)), h("td", {}, origem(p.comp)), h("td", { class: "r" }, brl(p.valor)))),
+        h("tr", {}, h("td", { colspan: 2, style: "font-weight:500;background:var(--side)" }, "Total pago"), h("td", { class: "r", style: "font-weight:500;background:var(--side)" }, brl(total)))))),
+    h("h2", {}, "Lançar amortização"),
+    h("div", { class: "card form" }, fComp, fValor, h("button", { class: "pri", onclick: lancar }, "Lançar")));
+}
+
 /* ---------- Agenda ---------- */
 function expandir(ev, ini, fim) {
   const out = [];
@@ -689,10 +731,11 @@ function telaAgenda() {
 const MODULOS = {
   financeiro: { nome: "Financeiro", icone: "cash", grupos: [
     ["Financeiro", [["recebimento", "Recebimento", "arrow-down-circle"], ["pagamentos", "Pagamentos", "receipt"], ["contas", "Contas", "list-details"], ["extratos", "Extratos", "building-bank"], ["documentos", "Documentos", "folder"], ["recorrentes", "Recorrentes", "repeat"], ["pendencias", "Pendências", "alert-circle"]]],
+    ["Patrimônio", [["casa", "Dívida da casa", "home"]]],
     ["Rotinas", [["nfse", "NFS-e", "file-invoice"], ["contador", "Contador", "mail"]]]] },
   agenda: { nome: "Agenda", icone: "calendar", grupos: [["Agenda", [["agenda", "Calendário", "calendar-month"]]]] }
 };
-const TITULOS = { recebimento: "Recebimento", pagamentos: "Pagamentos", contas: "Contas", extratos: "Extratos", documentos: "Documentos", recorrentes: "Recorrentes", pendencias: "Pendências", nfse: "NFS-e", contador: "Pacote do contador", agenda: "Calendário" };
+const TITULOS = { recebimento: "Recebimento", pagamentos: "Pagamentos", contas: "Contas", extratos: "Extratos", documentos: "Documentos", recorrentes: "Recorrentes", pendencias: "Pendências", nfse: "NFS-e", contador: "Pacote do contador", agenda: "Calendário", casa: "Dívida da casa" };
 
 function irPara(mod, aba) { S.modulo = mod; S.aba = aba; S.erro = ""; desenhar(); }
 
@@ -700,10 +743,10 @@ function desenhar() {
   const app = document.getElementById("app");
   if (!S.user) return app.replaceChildren(telaLogin());
   if (!S.membro) return app.replaceChildren(telaSemAcesso());
-  const telas = { recebimento: telaRecebimento, contas: telaContas, pagamentos: telaPagamentos, documentos: telaDocumentos, recorrentes: telaRecorrentes, pendencias: telaPendencias, extratos: telaExtratos, nfse: telaNfse, contador: telaContador, agenda: telaAgenda };
+  const telas = { recebimento: telaRecebimento, contas: telaContas, pagamentos: telaPagamentos, documentos: telaDocumentos, recorrentes: telaRecorrentes, pendencias: telaPendencias, extratos: telaExtratos, nfse: telaNfse, contador: telaContador, agenda: telaAgenda, casa: telaCasa };
   const mod = MODULOS[S.modulo];
   const comMes = ["recebimento", "contas", "extratos", "contador"].includes(S.aba);
-  const comFiltro = S.modulo === "financeiro" && !["pendencias", "nfse", "contador", "extratos"].includes(S.aba);
+  const comFiltro = S.modulo === "financeiro" && !["pendencias", "nfse", "contador", "extratos", "casa"].includes(S.aba);
 
   const rail = h("nav", { class: "rail", "aria-label": "Módulos" },
     h("div", { class: "logo", title: "Hermes v" + VERSAO }, "H"),
