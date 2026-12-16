@@ -3195,7 +3195,7 @@ var qrcode = function() {
    Tema claro do VERUS. Home estilo internet banking.
    Sem SUPABASE_URL configurada, roda em MODO DEMONSTRAÇÃO (memória).
    ===================================================================== */
-const PORTAL_VERSION = 'v1.8.42';   // v1.8.42: Indicadores — veículos atendidos e TMO passam a ler a chegada e a saída registradas na Portaria/Pátio do VERUS; romaneio carregado sem horário conta como veículo, sem TMO (aviso na tela) · v1.8.41: Indicadores — pico e aging na unidade de armazenagem do cliente (caixas na CASCO, não pallets) e volumes expedidos por mês, com as unidades (pedido da Claudia, controle operacional) · v1.8.40: OS da MKLOG em Pedidos em andamento — coluna própria com filtro, busca da coluna Pedido acha pela OS e coluna OS no Exportar; só aparece quando a OS difere do nº do pedido (CH-0120, CASCO) · v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
+const PORTAL_VERSION = 'v1.8.43';   // v1.8.43: Indicadores — a Torre de Controle (usuário interno MK) lança e corrige a chegada e a saída dos veículos por romaneio; o cliente não vê o quadro · v1.8.42: Indicadores — veículos atendidos e TMO passam a ler a chegada e a saída registradas na Portaria/Pátio do VERUS; romaneio carregado sem horário conta como veículo, sem TMO (aviso na tela) · v1.8.41: Indicadores — pico e aging na unidade de armazenagem do cliente (caixas na CASCO, não pallets) e volumes expedidos por mês, com as unidades (pedido da Claudia, controle operacional) · v1.8.40: OS da MKLOG em Pedidos em andamento — coluna própria com filtro, busca da coluna Pedido acha pela OS e coluna OS no Exportar; só aparece quando a OS difere do nº do pedido (CH-0120, CASCO) · v1.8.39: botão Exportar (CSV) em Pedidos em andamento (CH-0116) · v1.8.38: estoque com mais de 1.000 SKUs vem completo, em páginas (CH-0118); 2º agendamento ou pedido seguido não trava mais · v1.8.37: empresa trocada em outra aba atualiza o nome no topo (CH-0118) · v1.8.36: CASCO — cliente nos agendamentos e coletas, filtro de datas, data de carregamento, espelho do pedido, observações no envio
 // (v1.8.35)   // v1.8.35: Biobalance — nota do SAP vale como faturado ("aguardando coleta · faturado"), agendamento pelo romaneio (em lote), DANFE/XML, rastreio e etiqueta dos Correios no quadro de pedidos   // v1.8.34: planilha de pedidos não diz mais "concluído" quando algum pedido falhou   // v1.8.33: aging do estoque em barras, com percentual do total e quantidade   // v1.8.32: NFs de cobertura viram submenu do Estoque; produto com cobertura pendente fica com a linha destacada
 // const PORTAL_VERSION_ANT = 'v1.8.31';   // v1.8.31: indicadores fecham no dia anterior; veículos retidos agora ficam em Agendamentos
 //   // v1.8.22: NF com diferença só de volumes fica laranja e aceita carta de correção (CC-e)
@@ -6145,6 +6145,9 @@ function showDone(kind, protocolo, msg){
       const q = await sb.rpc('portal_indicadores', { p_todas: todas });
       if(q.error){ console.warn('indicadores:', q.error.message); state.kpi=null; } else { state.kpi=q.data||null; if(state.kpi && !state.kpi.master) state.kpiTodas=false; }
     }catch(_e){ state.kpi = state.kpi||null; }
+    try{   // v1.8.43: veículos para a Torre lançar/corrigir chegada e saída (só usuário interno MK)
+      if(state.acesso && state.acesso.master_mk && podeVer('kpi')){ const t = await sb.rpc('portal_torre_veiculos'); state.torreVeic = (t && !t.error && Array.isArray(t.data)) ? t.data : []; } else state.torreVeic = [];
+    }catch(_e){ state.torreVeic = state.torreVeic||[]; }
   };
   window.kpiVisao = async function(v){ state.kpiTodas = (v==='todas'); const b=$('kpiBox'); if(b) b.style.opacity='.5'; await kpiCarregar(); if(b) b.style.opacity=''; renderKpi(); };
   window.kpiMesSel = function(v){ state.kpiMes = v; renderKpi(); };
@@ -6162,6 +6165,48 @@ function showDone(kind, protocolo, msg){
           <td style="${td};text-align:left;white-space:normal">${x.nc_protocolo?`<a href="#" onclick="showScreen('nc');return false" style="color:#1e40af">${esc(x.nc_protocolo)}</a> · `:''}${esc(x.motivo_nome||KPI_MOT[x.motivo]||x.motivo)}${x.descricao?`<div class="hint">${esc(x.descricao)}</div>`:''}</td>
           <td style="${td};text-align:left">${new Date(x.desde).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td style="${td};text-align:left;font-weight:700;color:#b91c1c">${kpiHm(x.minutos)}</td>
           <td style="${td};text-align:left">${x.responsavel==='cliente'?tagH('t-wa','cliente'):tagH('t-gr',esc(x.responsavel==='mklog'?'MKLOG':'transportadora'))}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+  };
+  /* v1.8.43 · Torre de Controle: chegada e saída dos veículos por romaneio (grava no pátio do VERUS) */
+  const kpiDh = x => x ? new Date(x).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
+  const kpiDl = x => { const d = x ? new Date(x) : new Date(), p = n => String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes()); };
+  window.kpiTorreHtml = function(m){
+    if(DEMO || !(state.acesso && state.acesso.master_mk)) return '';
+    const V=(state.torreVeic||[]).filter(x=>String(x.data||'').slice(0,7)===m.mes); if(!V.length) return '';
+    const th=t=>`<th style="background:#1e3a8a;color:#fff;text-align:left;padding:8px 10px;font-weight:600;white-space:nowrap">${t}</th>`, td='padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap';
+    const min=x=>(x.chegada_em&&x.saida_em)?Math.round((new Date(x.saida_em)-new Date(x.chegada_em))/60000):null;
+    const semH=V.filter(x=>!x.chegada_em).length, aberto=V.filter(x=>x.chegada_em&&!x.saida_em).length, longo=V.filter(x=>min(x)!=null&&min(x)>720).length;
+    return `<details ${semH||aberto||longo?'open':''} style="margin-bottom:14px"><summary style="cursor:pointer;font-size:13px;margin-bottom:6px"><b>Torre de Controle</b> · chegada e saída dos veículos · ${kpiMesNome(m.mes,true)} <span class="hint">— ${nBR(V.length)} veículo(s)${semH?' · '+nBR(semH)+' sem horário':''}${aberto?' · '+nBR(aberto)+' sem saída':''}${longo?' · '+nBR(longo)+' acima de 12h':''}</span></summary>
+      <div style="overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:10px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>${['Romaneio','Operação','Placa','Chegada','Saída','Tempo',''].map(th).join('')}</tr></thead><tbody>
+      ${V.map(x=>{ const t=min(x), i=(state.torreVeic||[]).indexOf(x);
+        return `<tr><td style="${td}">${esc(x.romaneio||'—')}</td><td style="${td}">${x.movimento==='descarga'?'Recebimento':x.movimento?'Expedição':'—'}</td><td style="${td}">${esc(x.placa||'—')}</td>
+          <td style="${td}">${x.chegada_em?kpiDh(x.chegada_em):'<span class="hint">'+dBR(x.data)+' · sem horário</span>'}</td><td style="${td}">${x.saida_em?kpiDh(x.saida_em):(x.chegada_em?tagH('t-wa','sem saída'):'—')}</td>
+          <td style="${td};${t!=null&&t>720?'color:#b91c1c;font-weight:700':''}">${t==null?'—':kpiHm(t)}${t!=null&&t>720?' · conferir':''}</td>
+          <td style="${td};text-align:right"><button class="btn btn-ghost" style="padding:3px 10px;font-size:12px" onclick="kpiTorreEditar(${i})">${x.chegada_em?'Corrigir':'Lançar'}</button></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="hint" style="margin-top:6px">Só a Torre de Controle vê este quadro. O que for lançado aqui grava no pátio do VERUS e entra nos indicadores no fechamento do dia (dados até o dia anterior).</div></details>`;
+  };
+  window.kpiTorreEditar = function(i){
+    const x=(state.torreVeic||[])[i]; if(!x) return;
+    $('detTitle').textContent='Chegada e saída · '+(x.romaneio||x.placa||'veículo');
+    $('detBody').innerHTML=`<div class="hint" style="margin-bottom:10px">${x.movimento==='descarga'?'Recebimento':'Expedição'}${x.placa?' · placa '+esc(x.placa):''}${x.transportadora?' · '+esc(x.transportadora):''}</div>
+      <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:4px">Chegada *</label><input type="datetime-local" id="torCheg" value="${kpiDl(x.chegada_em||(x.data?x.data+'T08:00':null))}" style="width:auto;margin-bottom:12px">
+      <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:4px">Saída ${x.saida_em?'*':'<span class="hint" style="font-weight:400">(deixe em branco se o veículo ainda está na planta)</span>'}</label><input type="datetime-local" id="torSai" value="${x.saida_em?kpiDl(x.saida_em):''}" style="width:auto;margin-bottom:12px">
+      <div id="torErr" style="color:#b91c1c;font-size:12.5px;min-height:18px"></div>
+      <button class="btn" id="torOk" onclick="kpiTorreSalvar(${i})">Salvar</button>`;
+    openModal('mDet');
+  };
+  window.kpiTorreSalvar = async function(i){
+    const x=(state.torreVeic||[])[i]; if(!x) return; const er=m=>{ const e=$('torErr'); if(e) e.textContent=m; };
+    const c=$('torCheg').value, s=$('torSai').value; if(!c) return er('Informe a data e a hora da chegada.');
+    const dc=new Date(c), ds=s?new Date(s):null; if(isNaN(dc)||(ds&&isNaN(ds))) return er('Data ou hora inválida.');
+    if(ds && ds<dc) return er('A saída não pode ser antes da chegada.');
+    if(!ds && x.saida_em) return er('Este veículo já tem saída; informe a hora correta.');
+    const b=$('torOk'); if(b){ b.disabled=true; b.textContent='Salvando…'; }
+    try{
+      const r = await sb.rpc('portal_torre_veiculo_salvar', { p_patio: x.patio_id||null, p_romaneio: x.romaneio_id||null, p_chegada: dc.toISOString(), p_saida: ds?ds.toISOString():null });
+      if(r.error) throw r.error;
+      await kpiCarregar(); closeModal('mDet'); renderKpi(); toast('Chegada e saída gravadas.');
+    }catch(e){ er(e.message||String(e)); if(b){ b.disabled=false; b.textContent='Salvar'; } }
   };
   window.renderKpi = function(){
     const B=$('kpiBox'); if(!B) return;
@@ -6223,6 +6268,7 @@ function showDone(kind, protocolo, msg){
           <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="hint">Total em estoque</span><span><b>${nBR(agT)}</b> <span class="hint">${un} · 100%</span></span></div>
           <div class="hint" style="margin-top:6px">${p90==null?'':kpiDec(p90)+'% do estoque está há mais de 90 dias armazenado.'}</div></div>
       </div>
+      ${kpiTorreHtml(m)}
       ${(()=>{ const O=m.ocorrencias||[]; if(!O.length) return ''; const tn=O.reduce((a,x)=>a+(+x.n||0),0), tm=O.reduce((a,x)=>a+(+x.min||0),0), ta=O.filter(x=>x.abona).reduce((a,x)=>a+(+x.min||0),0);
         const quem={cliente:'Cliente',mklog:'MKLOG',transportadora:'Transportadora'};
         return `<div class="hint" style="margin-bottom:6px">Ocorrências com veículo · ${kpiMesNome(m.mes,true)}</div>
