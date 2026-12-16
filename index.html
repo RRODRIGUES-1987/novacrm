@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1531 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1532 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1531';
+const APP_VERSION='v1.0.1532';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -5696,7 +5696,50 @@ function capaRespParse(txt,lista){
   });
   return {nomes:out,erro:erro};
 }
-function capaDigMontar(c,servs,resps,listaResp){
+// v1.0.1532 (CH-0175): a capa nasce só com o cliente; operação e tipos de produto são perguntados na digitação
+async function capaTabelaUnicaOps(clienteId,unitId){
+  try{ var L=(await dbSelect('clientes_contatos','cliente_id=eq.'+clienteId+'&select=tabela_id,unit_id'))||[], T=[];
+    L.forEach(function(x){ if(x.tabela_id&&(!x.unit_id||!unitId||x.unit_id===unitId)&&T.indexOf(x.tabela_id)<0) T.push(x.tabela_id); });
+    return T.length===1?T[0]:null; }catch(e){ return null; }
+}
+async function capaOpsDaCapa(c){
+  var L=(await dbSelect('clientes_contatos','cliente_id=eq.'+c.cliente_id+'&order=created_at.asc').catch(function(){return [];}))||[];
+  return L.filter(function(x){ return (String(x.tipo_operacao||'').trim()||x.tabela_id)&&(!x.unit_id||!c.unit_id||x.unit_id===c.unit_id); });
+}
+async function capaDigPre(c){
+  var pre=[];
+  if(!c.responsavel_id&&(c.status==='aberta'||c.status==='devolvida')){
+    var ops=await capaOpsDaCapa(c);
+    if(ops.length) pre.push({k:'operacao',t:'Operação da capa',tipo:'opc',obrig:true,opc:ops.map(function(x){ return (x.tipo_operacao?x.tipo_operacao+' — ':'')+(x.nome||'')+(x.cargo?' ('+x.cargo+')':''); }),ids:ops.map(function(x){return x.id;})});
+  }
+  var tl=wmsTiposProduto(c.cliente_id);
+  if(tl.length&&!(Array.isArray(c.tipos_produto)&&c.tipos_produto.length)) pre.push({k:'tipos_capa',t:'Tipos de produto da capa',tipo:'multi',obrig:true,lista:tl.map(function(t){return t.nome;}),ids:tl.map(function(t){return t.id;})});
+  return pre;
+}
+function capaDigCapa(d,c){ return d&&d.tiposSel?Object.assign({},c,{tipos_produto:d.tiposSel}):c; }
+function capaDigRemontar(d,c){
+  var lr=capaRespDoCliente(c.cliente_id), rs=d.resp.responsaveis?String(d.resp.responsaveis).split(',').map(function(x){return x.trim();}).filter(Boolean):null;
+  var mm=capaDigMontar(capaDigCapa(d,c),d.servs,rs,lr,d.pre); d.perg=mm.perg; d.split=mm.frentes;
+}
+async function capaDigAplicarOp(d,opId){
+  var c=(capasProcesso||[]).find(function(x){return x.id===d.id;}); if(!c) return;
+  var ip=d.pre.findIndex(function(q){return q.k==='operacao';});
+  try{
+    var plano=await capaUnOpPlano(c,undefined,opId);
+    if(plano.mud.length){
+      plano.novo.observacoes=capaRegObs(c,'Operação definida na digitação: '+plano.mud.join('; '));
+      await dbUpdate('processo_capas',c.id,plano.novo);
+      if(plano.servNovos){ await capaUnOpServicos(c,plano.servNovos); capaDig=d;
+        d.servs=(await dbSelect('processo_capa_servicos','capa_id=eq.'+c.id+'&order=ordem.asc'))||[];
+        Object.keys(d.resp).forEach(function(k){ if(/^serv_/.test(k)) delete d.resp[k]; }); }
+      Object.assign(c,plano.novo); d.resp.observacoes=c.observacoes||'';
+    }
+    if(ip>=0) d.pre.splice(ip,1);
+    capaDigRemontar(d,c); d.i=Math.max(0,ip);
+  }catch(e){ alert('Não consegui gravar a operação: '+(e.message||e)); d.i=Math.max(0,ip); }
+  render();
+}
+function capaDigMontar(c,servs,resps,listaResp,pre){
   var exp=c.tipo==='expedicao';
   var perg=[
     {k:'local_descarga',t:'Local de '+(exp?'carregamento':'descarga'),tipo:'txt'},   // v1.0.1068: local e operador primeiro
@@ -5738,6 +5781,7 @@ function capaDigMontar(c,servs,resps,listaResp){
     servs.forEach(function(s,ix){ perg.push({k:'serv_'+ix,t:_pre1+s.servico,u:s.unidade_cobranca||'',tipo:'num',obrig:true,serv:ix}); });
   }
   perg.push({k:'observacoes',t:'Observações',tipo:'txt'});
+  if(pre&&pre.length) perg=pre.concat(perg);   // v1.0.1532 (CH-0175): operação e tipos de produto primeiro
   return {perg:perg,frentes:split.length>1?split:null};
 }
 async function capaDigIniciar(id,modo){
@@ -5760,7 +5804,8 @@ async function capaDigIniciar(id,modo){
     }
   }catch(_eExt){ console.warn('mov. extraordinária',_eExt); }
   var _lr=capaRespDoCliente(c.cliente_id), _rsIni=Array.isArray(c.responsaveis)&&c.responsaveis.length?c.responsaveis.filter(function(x){return _lr.indexOf(x)>=0;}):null;   // v1.0.1378
-  var _mm=capaDigMontar(c,servs,_rsIni,_lr), perg=_mm.perg, split=_mm.frentes||[];
+  var _pre=await capaDigPre(c);   // v1.0.1532 (CH-0175)
+  var _mm=capaDigMontar(c,servs,_rsIni,_lr,_pre), perg=_mm.perg, split=_mm.frentes||[];
   var resp={}; if(c.tem_nf_pallet!=null) resp.tem_nf_pallet=c.tem_nf_pallet?'Sim':'Não';   // v1.0.1143
   if(_rsIni&&_rsIni.length) resp.responsaveis=_rsIni.join(', ');   // v1.0.1378
   ['valor_nf_pallet','nf_numero','valor_nf','pallets_movimentados','pallets_pbr','qtd_pbr','qtd_chep','qtd_outros','tipo_carga','local_descarga','operador_resp','observacoes'].forEach(function(k){ if(c[k]!=null&&c[k]!=='') resp[k]=String(c[k]); });
@@ -5773,7 +5818,7 @@ async function capaDigIniciar(id,modo){
       (L.servicos||[]).forEach(function(sv){ var ix=servs.findIndex(function(x){return x.id===sv.id||x.servico===sv.servico;}); if(ix>=0&&sv.quantidade!=null) resp['serv_'+ix+suf]=String(sv.quantidade); });
     });
   }
-  capaDig={id:id,i:0,perg:perg,resp:resp,servs:servs,modo:modo||'digitar',split:(split.length>1?split:null)};
+  capaDig={id:id,i:0,perg:perg,resp:resp,servs:servs,modo:modo||'digitar',split:(split.length>1?split:null),pre:_pre};
   render();
 }
 function capaDigFoco(){ setTimeout(function(){ var el=ge('capa-q'); if(el){ el.focus(); try{ el.select(); }catch(e){} } },40); }
@@ -5785,9 +5830,15 @@ function capaDigAvancar(){
     var _pr=capaRespParse(v,q.lista||[]); if(_pr.erro||!_pr.nomes.length) return falha('Digite os números dos responsáveis separados por vírgula (ex.: 1, 4).');
     d.resp.responsaveis=_pr.nomes.join(', ');
     var _c=(capasProcesso||[]).find(function(x){return x.id===d.id;});
-    if(_c){ var _mm=capaDigMontar(_c,d.servs,_pr.nomes,q.lista||[]); d.perg=_mm.perg; d.split=_mm.frentes; d.i=d.perg.findIndex(function(x){return x.k==='responsaveis';}); }
+    if(_c){ var _mm=capaDigMontar(capaDigCapa(d,_c),d.servs,_pr.nomes,q.lista||[],d.pre); d.perg=_mm.perg; d.split=_mm.frentes; d.i=d.perg.findIndex(function(x){return x.k==='responsaveis';}); }
   }
-  else if(q.tipo==='opc'){ var t=String(v).trim(), idx=parseInt(t,10); var op=(idx>=1&&idx<=q.opc.length)?q.opc[idx-1]:q.opc.find(function(o){return fcdNorm(o)===fcdNorm(t);}); if(!op) return falha('Digite '+q.opc.map(function(_o,ix){return ix+1;}).join(', ').replace(/, (\d+)$/,' ou $1')+'.'); d.resp[q.k]=op; }
+  else if(q.tipo==='opc'){ var t=String(v).trim(), idx=parseInt(t,10); var op=(idx>=1&&idx<=q.opc.length)?q.opc[idx-1]:q.opc.find(function(o){return fcdNorm(o)===fcdNorm(t);}); if(!op) return falha('Digite '+q.opc.map(function(_o,ix){return ix+1;}).join(', ').replace(/, (\d+)$/,' ou $1')+'.'); d.resp[q.k]=op;
+    if(q.k==='operacao'&&q.ids){ var _oix=(idx>=1&&idx<=q.opc.length)?idx-1:q.opc.indexOf(op); capaDigAplicarOp(d,q.ids[_oix]); return; } }   // v1.0.1532 (CH-0175)
+  else if(q.tipo==='multi'){   // v1.0.1532 (CH-0175): tipos de produto escolhidos na digitação
+    var _pm=capaRespParse(v,q.lista||[]); if(_pm.erro||!_pm.nomes.length) return falha('Digite os números separados por vírgula (ex.: 1, 2).');
+    d.resp[q.k]=_pm.nomes.join(', '); d.tiposSel=_pm.nomes.map(function(nm){ return q.ids[(q.lista||[]).indexOf(nm)]; });
+    var _c3=(capasProcesso||[]).find(function(x){return x.id===d.id;}); if(_c3){ capaDigRemontar(d,_c3); d.i=d.perg.findIndex(function(x){return x.k===q.k;}); }
+  }
   else d.resp[q.k]=String(v).trim();
   d.i++;
   // v1.0.1143: pula perguntas condicionais (ex.: valor da nota de pallet só se existir nota de pallet)
@@ -5904,6 +5955,7 @@ function capaDigTela(c){
     +'<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text3)"><span>'+(q.serv!=null?'SERVIÇO':'DADOS DA CARGA')+'</span><span>pergunta '+(d.i+1)+' de '+tot+'</span></div>'
     +'<div style="height:6px;background:var(--bg3);border-radius:99px;margin:8px 0 16px;overflow:hidden"><div style="width:'+pc+'%;height:6px;background:var(--blue-text)"></div></div>'
     +'<div style="font-size:21px;font-weight:700;margin-bottom:10px">'+ecomEsc(q.t)+(q.u?' <span style="font-size:14px;color:var(--text3);font-weight:400">('+ecomEsc(q.u)+')</span>':'')+'</div>'
+    +(q.tipo==='multi'?'<div style="display:flex;gap:4px 16px;flex-wrap:wrap;font-size:13px;color:var(--text2);margin-bottom:10px">'+(q.lista||[]).map(function(o,ix){return '<div><b style="color:var(--blue-text)">'+(ix+1)+'</b> · '+ecomEsc(o)+'</div>';}).join('')+'</div><div style="font-size:12px;color:var(--text3);margin-bottom:6px">Um ou mais, separados por vírgula. Ex.: 1, 2</div>':'')   // v1.0.1532 (CH-0175)
     +(q.tipo==='resp'?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 14px;font-size:13px;color:var(--text2);margin-bottom:10px;max-height:240px;overflow:auto;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg2)">'+(q.lista||[]).map(function(o,ix){return '<div><b style="color:var(--blue-text)">'+(ix+1)+'</b> · '+ecomEsc(o)+'</div>';}).join('')+'</div><div style="font-size:12px;color:var(--text3);margin-bottom:6px">Cada responsável abre uma frente de digitação (NF, valor, pallets e serviços dele). Ex.: 1, 4</div>':'')
     +(q.tipo==='opc'?'<div style="font-size:13px;color:var(--text2);margin-bottom:8px">'+q.opc.map(function(o,ix){return '<b>'+(ix+1)+'</b> · '+ecomEsc(o);}).join(' &nbsp; ')+'</div>':'')
     +((d.duvidas&&d.duvidas[q.k])?'<div style="border:1px solid #f59e0b;background:var(--amber-bg,#fef3c7);color:var(--amber-text,#92400e);border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:12.5px">⚠ Lido da foto com dúvida: '+ecomEsc(d.duvidas[q.k])+'. Confira na foto.</div>':'')
@@ -5942,6 +5994,8 @@ async function capaDigFinalizar(acao){
     if(acao!=='devolver'){ var _tp=[]; _vivos.forEach(function(L){ if(L.tipo_id&&_tp.indexOf(L.tipo_id)<0) _tp.push(L.tipo_id); }); if(_tp.length) dados.tipos_produto=_tp; }   // v1.0.1378: sem repetir o tipo entre responsáveis
   } else if(Array.isArray(c.lancamentos_tipo)&&c.lancamentos_tipo.length) dados.lancamentos_tipo=null;   // v1.0.1474 (EXP1040/26): capa redigitada com UM tipo só não guarda os lançamentos por tipo da digitação anterior (somavam o tipo retirado)
   if(r.responsaveis) dados.responsaveis=String(r.responsaveis).split(',').map(function(x){return x.trim();}).filter(Boolean);   // v1.0.1378
+  if(d.tiposSel&&d.tiposSel.length&&!dados.tipos_produto) dados.tipos_produto=d.tiposSel.slice();   // v1.0.1532 (CH-0175)
+  if(acao!=='devolver'&&d.pre&&d.pre.some(function(q){return q.k==='operacao';})){ alert('Defina a operação da capa antes de enviar para conferência.'); d.i=0; render(); return; }   // v1.0.1532 (CH-0175)
   try{
     try{ await dbUpdate('processo_capas',c.id,dados); }catch(_eR){ if(dados.responsaveis&&/responsaveis/.test(String(_eR&&_eR.message))){ delete dados.responsaveis; await dbUpdate('processo_capas',c.id,dados); showToast('Rode o SQL da coluna responsaveis em processo_capas — os responsáveis ficaram só nos lançamentos.','amber'); } else throw _eR; }
     Object.assign(c,dados);
@@ -6001,6 +6055,7 @@ function capaVerTela(c){
 async function capaConferir(id){
   var c=(capasProcesso||[]).find(function(x){return x.id===id;}); if(!c) return;
   if(!capaPodeConferir()){ alert('Sem permissão para conferir capas.'); return; }
+  if(!c.responsavel_id){ var _ops=await capaOpsDaCapa(c); if(_ops.length){ alert('A capa '+c.numero+' está sem operação. Defina a operação em "✏ Editar" (ou corrija a digitação) antes de conferir.'); return; } }   // v1.0.1532 (CH-0175)
   var up={status:'conferida',conferida_em:new Date().toISOString(),conferida_por:cu&&cu.id};
   try{ await dbUpdate('processo_capas',id,up); Object.assign(c,up); showToast('Capa '+c.numero+' conferida.','green'); capaViewId=null; render(); }catch(e){ alert('Erro: '+(e.message||e)); }
 }
@@ -64707,11 +64762,7 @@ function capaNovaModal(){
         <select class="fi" id="capa-unit" onchange="capaCarregarContatos((ge('capa-cliente')||{}).value)">${unitOpts}</select></div>
       <div style="grid-column:1/-1"><label class="fl">Cliente *</label>
         <select class="fi" id="capa-cliente" onchange="capaCarregarContatos(this.value);capaDocNovaLimpar()"><option value="">Selecione...</option>${cliOpts}</select></div>
-      <div style="grid-column:1/-1"><label class="fl">Operação / Contato</label>
-        <select class="fi" id="capa-operacao"><option value="">Selecione o cliente primeiro...</option></select>
-        <div id="capa-pagador-info" style="margin-top:4px"></div>
-        <div id="capa-tipos-box"></div>
-        <div class="lsub" style="color:var(--text3);margin-top:4px">Define onde o lançamento será vinculado</div></div>
+      <div style="grid-column:1/-1" class="lsub"><span style="color:var(--text3)">Operação, responsáveis e tipos de produto são definidos pelo faturamento na digitação da capa.</span></div><!-- v1.0.1532 (CH-0175) -->
       <div><label class="fl">Data da operação *</label><input class="fi" id="capa-data" type="date" value="${hojeLocalISO()}"></div>
       <div><label class="fl">DOC</label><input class="fi" id="capa-doc"></div>
       <div><label class="fl" id="capa-nf-lbl">NF de entrada</label><input class="fi" id="capa-nf" placeholder="número da NF"></div>
@@ -64764,8 +64815,8 @@ async function capaSalvarNova(){
   const unitId=(ge('capa-unit')||{}).value||null;
   if(ge('capa-unit')&&!unitId){portErr('Escolha a unidade da capa.');return;}
   const _ctt=(window._capaCtt&&window._capaCtt.cli===clienteId)?window._capaCtt:null, _unNome=capaUnidadeNome(unitId)||'esta unidade';
-  if(_ctt&&_ctt.opsTodas>0&&_ctt.opsUnidade===0){portErr('Este cliente não tem operação cadastrada em '+_unNome+'. Sem operação a capa nasce sem tabela de preço. Peça o cadastro ao comercial ou confira a unidade.');return;}
-  if(_ctt&&_ctt.opsUnidade>0&&!(ge('capa-operacao')||{}).value){portErr('Escolha a operação do cliente. É ela que define a tabela de preço desta capa.');return;}
+  // v1.0.1532 (CH-0175): a operação não é mais escolhida na abertura — o faturamento define na digitação
+
   portSaving();
   const cli=clientes.find(c=>c.id===clienteId);
   // Busca tabela tarifária do cliente
@@ -64781,9 +64832,9 @@ async function capaSalvarNova(){
   const _obsMo=String((ge('capa-n-obs-motivo')||{}).value||'').trim(), _obsTx=String((ge('capa-n-obs-txt')||{}).value||'').replace(/\s+/g,' ').replace(/·/g,'-').trim();
   if(_obsTx&&!_obsMo){ portErr('Escolha o motivo da observação.'); return; }
   if(_obsMo&&_obsTx.length<3){ portErr('Descreva a observação, ou deixe o motivo em branco.'); return; }
-  if(wmsTiposProduto(clienteId).length&&!_tiposCapa.length){ portErr('Marque o(s) tipo(s) de produto da capa.'); return; }
+
   // v1.0.1237: quem paga e qual tabela vêm da operação (sem pagador = o próprio cliente)
-  const _pagId=opSel?.selectedOptions?.[0]?.getAttribute('data-pagador')||null, _tabOp=opSel?.selectedOptions?.[0]?.getAttribute('data-tabela')||null;
+  const _pagId=null, _tabOp=await capaTabelaUnicaOps(clienteId,unitId);   // v1.0.1532 (CH-0175): sem operação — tabela única das operações da unidade, senão a do cliente
   const _pag=_pagId&&_pagId!==clienteId?clientes.find(c=>c.id===_pagId):null;
   const _tabPag=_pag?tabelasTarifarias.find(t=>t.status!=='pendente'&&(t.cliente_id===_pag.id||(t.cliente_nome&&t.cliente_nome.toLowerCase()===String(_pag.nome||'').toLowerCase()))):null;
 
