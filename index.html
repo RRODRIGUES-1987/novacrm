@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1532 | Gerado: 2026-12-16 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1533 | Gerado: 2026-12-17 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1532';
+const APP_VERSION='v1.0.1533';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -39662,6 +39662,8 @@ async function wmsCapaAutoCriar(opts){
     const cid=company?.id;
     if(!opts||!opts.romaneioId)return;
     if((capasProcesso||[]).some(c=>c.romaneio_id===opts.romaneioId))return;
+    // v1.0.1533: a capa do romaneio é criada pelo banco (gatilho t_wms_romaneio_capa); aqui só trazemos para a tela
+    try{ const _ja=await dbSelect('processo_capas','romaneio_id=eq.'+opts.romaneioId+'&status=neq.inutilizada'); if(_ja&&_ja.length){ capasProcesso=[..._ja.filter(x=>!(capasProcesso||[]).some(c=>c.id===x.id)),...(capasProcesso||[])]; return; } }catch(_eJ){}
     const dados={company_id:cid,numero:await capaReservarNumero(opts.tipo),tipo:opts.tipo,
       romaneio_id:opts.romaneioId,documentos:opts.documentos||[],
       cliente_id:opts.clienteId||null,cliente_nome:opts.clienteNome||null,
@@ -39670,7 +39672,7 @@ async function wmsCapaAutoCriar(opts){
     const salvo=await dbInsert('processo_capas',dados);
     const row=Array.isArray(salvo)?salvo[0]:salvo;
     if(row)capasProcesso=[row,...capasProcesso];
-  }catch(e){ if(typeof showToast==='function')showToast('Capa não gerada automaticamente: '+(e.message||e),'amber'); }
+  }catch(e){ if(/duplicate|23505|romaneio_unico/i.test(String(e&&e.message)))return; if(typeof showToast==='function')showToast('Capa não gerada automaticamente: '+(e.message||e),'amber'); }   // v1.0.1533: já existe (criada pelo banco)
 }
 
 // ── TELA PRINCIPAL ──
@@ -64816,6 +64818,10 @@ async function capaSalvarNova(){
   if(ge('capa-unit')&&!unitId){portErr('Escolha a unidade da capa.');return;}
   const _ctt=(window._capaCtt&&window._capaCtt.cli===clienteId)?window._capaCtt:null, _unNome=capaUnidadeNome(unitId)||'esta unidade';
   // v1.0.1532 (CH-0175): a operação não é mais escolhida na abertura — o faturamento define na digitação
+  // v1.0.1533: cliente operado no VERUS — a capa nasce do romaneio; capa manual só para serviço extraordinário
+  try{ var _romCli=await dbSelect('wms_romaneios','company_id=eq.'+company.id+'&or=(cliente_id.eq.'+clienteId+',depositante_id.eq.'+clienteId+')&data=gte.'+new Date(Date.now()-60*864e5).toISOString().slice(0,10)+'&select=id&limit=1');
+    if(_romCli&&_romCli.length){ var _okMan=await vConfirmar('Cliente operado no VERUS','Para este cliente a capa nasce sozinha com o romaneio (de saída ou de entrada) e é preenchida no fechamento. Crie capa manual só para serviço extraordinário, sem romaneio (ex.: retrabalho, paletização avulsa). Criar a capa manual mesmo assim?','Criar capa manual','var(--amber-text)'); if(!_okMan){ portErr('Capa não criada: use a capa do romaneio.'); return; } }
+  }catch(_eR){}
 
   portSaving();
   const cli=clientes.find(c=>c.id===clienteId);
