@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1542 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1543 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1893,7 +1893,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1542';
+const APP_VERSION='v1.0.1543';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -71409,6 +71409,9 @@ async function ecomRomEstornar(romId){
          for(var b=0;b<bips.length;b++) await dbDelete('ecom_embarque_conf',bips[b].id); }catch(_eb){}
     var peds=ecomPedidosDoLojista().filter(function(p){return p.romaneio_id===romId;});
     for(var i=0;i<peds.length;i++){ await dbUpdate('ecom_pedidos',peds[i].id,{status:'conferido',romaneio_id:null}); }
+    // v1.0.1543 (CH-0179): tela desatualizada não pode excluir romaneio que ainda tem pedido no banco
+    if(await ecomRomTemPedidos(romId)){ _ecomLoaded=false; await ecomLoadAll(); var _el=ge('ecom-body'); if(_el) _el.innerHTML=ecomPanelRomaneio();
+      showToast(num+' NÃO foi excluído: ainda há pedidos nele que não estavam nesta tela. A tela foi atualizada; confira e estorne de novo.','red'); return; }
     await dbDelete('ecom_romaneios',romId);
     _ecomLoaded=false; await ecomLoadAll(); var el=ge('ecom-body'); if(el) el.innerHTML=ecomPanelRomaneio();
     showToast(num+' estornado: '+peds.length+' pedido(s) de volta para conferidos','green');
@@ -71935,6 +71938,13 @@ function ecomRomFolhaColeta(r,peds){
     +resumo+blocos+ret+'</div>';
 }
 // v1.0.1450: na coleta, os outros romaneios ABERTOS da mesma transportadora (e lojista) entram neste — uma folha, uma assinatura
+// v1.0.1543 (CH-0179): romaneio só é excluído depois de o BANCO confirmar que não sobrou pedido nele. Consulta que falha conta como "tem pedido".
+async function ecomRomTemPedidos(romId){
+  try{ var r=await sbFetch('GET','/rest/v1/ecom_pedidos?romaneio_id=eq.'+romId+'&select=id&limit=1',null,tok);
+    if(!r||!r.ok||!Array.isArray(r.data)) return true;
+    return r.data.length>0;
+  }catch(_e){ return true; }
+}
 async function ecomRomJuntarAuto(romId){
   var r=(ecomRomaneios||[]).find(function(x){return x.id===romId;}); if(!r||r.status!=='aberto') return 0;
   var peds=(ecomPedidos||[]).filter(function(p){return p.romaneio_id===romId;}); if(!ecomRomFolhaNova(r,peds)) return 0;
@@ -71945,8 +71955,8 @@ async function ecomRomJuntarAuto(romId){
   for(var i=0;i<outros.length;i++){ var o=outros[i];
     try{ var mv=await sbFetch('PATCH','/rest/v1/ecom_pedidos?romaneio_id=eq.'+o.id+'&status=in.(romaneado,conferido)',{romaneio_id:romId},tok); n+=((mv&&mv.data)||[]).length;
       try{ await sbFetch('PATCH','/rest/v1/ecom_embarque_conf?romaneio_id=eq.'+o.id,{romaneio_id:romId},tok); }catch(_b){}
-      var rest=await dbSelect('ecom_pedidos','romaneio_id=eq.'+o.id+'&select=id&limit=1')||[];
-      if(!rest.length){ await dbDelete('ecom_romaneios',o.id); ecomRomaneios=ecomRomaneios.filter(function(x){return x.id!==o.id;}); } else await ecomRomRecontar(o.id);
+      var _tem=await ecomRomTemPedidos(o.id);   // v1.0.1543 (CH-0179)
+      if(!_tem){ await dbDelete('ecom_romaneios',o.id); ecomRomaneios=ecomRomaneios.filter(function(x){return x.id!==o.id;}); } else await ecomRomRecontar(o.id);
     }catch(e){ console.warn('[e-commerce] juntar romaneio',o.numero,e); } }
   if(n){ (ecomPedidos||[]).forEach(function(p){ if(outros.some(function(o){return o.id===p.romaneio_id;})&&['romaneado','conferido'].indexOf(p.status)>=0) p.romaneio_id=romId; }); await ecomRomRecontar(romId); }
   return n;
