@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1545 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1546 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1902,7 +1902,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1545';
+const APP_VERSION='v1.0.1546';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -8348,7 +8348,7 @@ function buildCadastroForm(tipo, record, id=null){
               const avsPessoa = rhAvaliacoes.filter(function(a){return a.pessoa_id===id&&a.total>0;}).sort(function(a,b){return b.data_avaliacao>a.data_avaliacao?1:-1;});
               const ultima = avsPessoa[0];
               if(!ultima) return'';
-              const perf = getPerformanceLabel(ultima.total||0);
+              const perf = getPerformanceLabel(ultima.total||0,ultima.tipo_formulario);
               return'<span style="font-size:11px;padding:2px 8px;border-radius:99px;font-weight:600;background:'+perf.bg+';color:'+perf.cor+'">📊 '+perf.label+'</span>';
             })()}
           </div>
@@ -17586,6 +17586,7 @@ function avisosCalcular(){
     add('Hermes',(window._hmNaoCount||0),'1 pergunta que o Hermes não entendeu','{n} perguntas que o Hermes não entendeu','admin-hermes');
   } }catch(e){}
   try{ rsolAvisos(add); }catch(e){ console.warn('aviso solicitações',e); }   // v1.0.1518
+  try{ gerAvisos(add); }catch(e){ console.warn('aviso gerentes',e); }   // v1.0.1546
   return A;
 }
 function avisosIr(a){ if(!a)return; if(a.acao){ try{ eval(a.acao); }catch(e){ pg(a.pg); } } else pg(a.pg); }
@@ -24027,7 +24028,7 @@ function renderRHPerf(){
 
   // Competências únicas de todas as avaliações
   const todasComps=[...new Set(avs.flatMap(a=>{
-    const form=a.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+    const form=formDoTipo(a.tipo_formulario);
     return form.perguntas.map(p=>p.label);
   }))];
 
@@ -24077,7 +24078,7 @@ function renderRHPerf(){
       </tr></thead>
       <tbody>
         ${avs.map((av,i)=>{
-          const perf=getPerformanceLabel(av.total||0);
+          const perf=getPerformanceLabel(av.total||0,av.tipo_formulario);
           const form=av.tipo_formulario==='lideranca'?'Liderança':'Funcionário';
           return`<tr style="border-bottom:1px solid var(--border2);background:${i%2===0?'var(--bg)':'var(--bg2)'};cursor:pointer" onclick="imprimirAvaliacao('${av.id}')" title="Clique para visualizar/imprimir">
             <td style="padding:6px 10px">${fmtData(av.data_avaliacao)}</td>
@@ -24178,7 +24179,7 @@ function renderRHPerfCompChart(){
 
   // Filtra apenas avaliações onde a competência existe
   avs=avs.filter(av=>{
-    const form=av.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+    const form=formDoTipo(av.tipo_formulario);
     return form.perguntas.some(p=>p.label===compSel);
   });
 
@@ -24189,7 +24190,7 @@ function renderRHPerfCompChart(){
   }
 
   const dados=avs.map(av=>{
-    const form=av.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+    const form=formDoTipo(av.tipo_formulario);
     const perg=form.perguntas.find(p=>p.label===compSel);
     return{label:av.periodo||av.data_avaliacao?.slice(0,10),val:perg?(av.respostas||{})[perg.id]||0:null};
   });
@@ -24329,10 +24330,258 @@ const NOTAS=[
 ];
 
 function getPerformanceLabel(total,tipo){
+  if(tipo==='gerencia') return gerFaixa((Number(total)||0)/5);
   if(total<=8)return{label:'Abaixo do Esperado',cor:'#991b1b',bg:'#fee2e2'};
   if(total<=16)return{label:'Dentro do Esperado',cor:'#854d0e',bg:'#fef9c3'};
   return{label:'Supera o Esperado',cor:'#166534',bg:'#dcfce7'};
 }
+
+// ══════════════════════════════════════════════════════════
+//  v1.0.1546 · RH › AVALIAÇÃO DE GERENTES (diretoria)
+//  5 itens de peso igual, escala 1 a 3 (mesmos graus do time), dentro do ciclo (mesmos relatórios).
+//  Fluxo: autoavaliação do gerente (rascunho → auto_enviada) → a diretoria confirma ou ajusta cada nota
+//  (o gerente não vê) → reunião com o documento em tela (em_reuniao) → a diretoria fecha (avaliado):
+//  só então aparece ao RH e sai o e-mail de retorno com o resumo.
+//  O total só é gravado no fechamento, para o ciclo contar a avaliação como concluída só nessa hora.
+// ══════════════════════════════════════════════════════════
+const FORM_GERENCIA={
+  tipo:'gerencia',
+  titulo:'Avaliação de Gerentes — Diretoria',
+  codigo:'MKFOR054',
+  perguntas:[
+    {id:'resultado',label:'Resultado',desc:'Entrega o número da área: margem, custo e hora extra dentro do combinado.'},
+    {id:'cliente',label:'Cliente',desc:'Relação próxima com o cliente, resposta rápida e falha tratada com a causa.'},
+    {id:'pessoas',label:'Pessoas',desc:'Desenvolve o time, forma sucessor e cuida de turnover e faltas.'},
+    {id:'execucao',label:'Execução e disciplina',desc:'Cumpre rotina e prazo, processo no VERUS, segurança e compliance em dia.'},
+    {id:'postura',label:'Postura de gestor',desc:'Recebe o feedback de forma técnica, não pessoal; resolve sem escalar o que é dele, melhora o processo e antecipa problemas à diretoria, sem surpresa.'},
+  ]
+};
+function formDoTipo(t){ return t==='gerencia'?FORM_GERENCIA:(t==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO); }
+const GER_ST={
+  rascunho:{t:'Aguardando autoavaliação',bg:'var(--amber-bg)',c:'var(--amber-text)'},
+  auto_enviada:{t:'Aguardando a diretoria',bg:'#dbeafe',c:'#1e40af'},
+  em_reuniao:{t:'Pronta para a reunião',bg:'#ede9fe',c:'#5b21b6'},
+  avaliado:{t:'Fechada',bg:'var(--green-bg)',c:'var(--green-text)'}
+};
+let _ger={id:null,modo:null,auto:{},dir:{},f:{}};
+const GER_CAMPOS=['ger-pot','ger-risco','ger-suc','ger-fortes','ger-desenv','ger-pdi','ger-auto-com'];
+function gerLista(){ return (rhAvaliacoes||[]).filter(function(a){return a.tipo_formulario==='gerencia';}); }
+function gerSouAdmin(){ return profile?.role==='admin'; }
+function gerEhMeu(av){ return !!(profile?.pessoa_id && av.pessoa_id===profile.pessoa_id); }
+function gerSoma(n){ n=n||{}; var v=FORM_GERENCIA.perguntas.map(function(p){return Number(n[p.id])||0;}); if(v.some(function(x){return !x;}))return null; return v.reduce(function(a,b){return a+b;},0); }
+function gerMedia(n){ var s=gerSoma(n); return s==null?null:s/FORM_GERENCIA.perguntas.length; }
+function gerFaixa(m){ if(m==null)return {label:'—',cor:'var(--text3)',bg:'var(--bg2)'}; var n=m<1.5?1:(m<2.5?2:3); return NOTAS.find(function(x){return x.val===n;}); }
+function gerFmt(m){ return m==null?'—':m.toFixed(1).replace('.',','); }
+function gerPessoa(av){ return pessoas.find(function(x){return x.id===av.pessoa_id;})||{}; }
+function gerAnterior(av){
+  return gerLista().filter(function(a){return a.pessoa_id===av.pessoa_id&&a.id!==av.id&&a.status==='avaliado'&&String(a.data_avaliacao||'')<String(av.data_avaliacao||'');})
+    .sort(function(a,b){return String(b.data_avaliacao||'').localeCompare(String(a.data_avaliacao||''));})[0]||null;
+}
+function gerPillSt(st){ var s=GER_ST[st]||{t:st||'—',bg:'var(--bg2)',c:'var(--text3)'}; return '<span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;background:'+s.bg+';color:'+s.c+'">'+s.t+'</span>'; }
+function gerNota(v){ var n=NOTAS.find(function(x){return x.val===Number(v);}); return n?'<span style="display:inline-block;min-width:22px;text-align:center;font-size:11px;font-weight:700;padding:2px 6px;border-radius:6px;background:'+n.bg+';color:'+n.cor+'">'+n.val+'</span>':'<span style="color:var(--text3);font-size:11px">—</span>'; }
+
+// Painel no topo de RH › Avaliações: card do próprio gerente e, para a diretoria, o quadro dos gerentes.
+function rGerentesPainel(){
+  const lista=gerLista(); if(!lista.length) return '';
+  let h='';
+  const minha=lista.filter(function(a){return gerEhMeu(a);}).sort(function(a,b){return String(b.data_avaliacao||'').localeCompare(String(a.data_avaliacao||''));})[0];
+  if(minha&&minha.status!=='avaliado'){
+    let txt='',btn='';
+    if(minha.status==='rascunho'){ txt='A diretoria abriu a sua avaliação de gerente ('+wEsc(minha.periodo||'')+'). Comece pela sua autoavaliação: são 5 itens, notas de 1 a 3.'; btn='<button class="btn btn-p btn-sm" onclick="gerAbrir(\''+minha.id+'\',\'auto\')">Fazer minha autoavaliação</button>'; }
+    else txt='Sua autoavaliação foi enviada. A diretoria vai marcar a reunião de feedback com você.';
+    h+='<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-size:13px;font-weight:700;color:#1e3a8a">Minha avaliação de gerente</div><div style="font-size:12px;color:var(--text2);margin-top:2px">'+txt+'</div></div>'+btn+'</div>';
+  }
+  if(!gerSouAdmin()) return h;
+  const vis=lista.slice().sort(function(a,b){ return String(b.data_avaliacao||'').localeCompare(String(a.data_avaliacao||''))||String(gerPessoa(a).nome||'').localeCompare(String(gerPessoa(b).nome||'')); });
+  h+='<div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:14px">';
+  h+='<div style="font-size:13px;font-weight:700;color:#0A2540;margin-bottom:10px">Avaliação de gerentes · diretoria</div>';
+  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#1e3a8a;color:#fff">'
+    +'<th style="padding:6px 10px;text-align:left">Gerente</th><th style="padding:6px 10px;text-align:left">Ciclo</th><th style="padding:6px 10px;text-align:left">Situação</th>'
+    +'<th style="padding:6px 10px;text-align:center">Autoavaliação</th><th style="padding:6px 10px;text-align:center">Diretoria</th><th style="padding:6px 10px"></th></tr></thead><tbody>';
+  vis.forEach(function(a){
+    const p=gerPessoa(a), r=a.respostas||{};
+    let bt='';
+    if(a.status==='rascunho'||a.status==='auto_enviada') bt='<button class="btn btn-sm'+(a.status==='auto_enviada'?' btn-p':'')+'" onclick="gerAbrir(\''+a.id+'\',\'diretoria\')">Confirmar notas</button>';
+    else if(a.status==='em_reuniao') bt='<button class="btn btn-sm" onclick="gerAbrir(\''+a.id+'\',\'diretoria\')">Editar</button> <button class="btn btn-sm" onclick="gerDocumento(\''+a.id+'\')">Apresentar</button> <button class="btn btn-p btn-sm" onclick="gerFechar(\''+a.id+'\')">Fechar</button>';
+    else bt='<button class="btn btn-sm" onclick="gerDocumento(\''+a.id+'\')">Documento</button> <button class="btn btn-sm" onclick="gerEmail(\''+a.id+'\')">E-mail de retorno</button>';
+    h+='<tr style="border-bottom:1px solid var(--border)"><td style="padding:7px 10px;font-weight:600">'+wEsc(p.nome||'—')+'<div style="font-size:10px;color:var(--text3);font-weight:400">'+wEsc(p.cargo||'')+'</div></td>'
+      +'<td style="padding:7px 10px">'+wEsc(a.periodo||'')+'</td><td style="padding:7px 10px">'+gerPillSt(a.status)+'</td>'
+      +'<td style="padding:7px 10px;text-align:center">'+gerFmt(gerMedia(r.auto))+'</td><td style="padding:7px 10px;text-align:center;font-weight:700">'+gerFmt(gerMedia(r.diretoria))+'</td>'
+      +'<td style="padding:7px 10px;text-align:right;white-space:nowrap">'+bt+'</td></tr>';
+  });
+  h+='</tbody></table></div></div>';
+  return h;
+}
+
+function gerChips(grupo,pid,val,editavel){
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap">'+NOTAS.map(function(n){
+    const on=Number(val)===n.val;
+    const st='padding:6px 10px;border-radius:8px;font-size:11px;font-weight:600;border:2px solid '+(on?n.cor:'var(--border)')+';background:'+(on?n.bg:'var(--bg)')+';color:'+n.cor+';'+(editavel?'cursor:pointer':'opacity:'+(on?1:.45));
+    return editavel?'<button type="button" style="'+st+'" onclick="gerSetNota(\''+grupo+'\',\''+pid+'\','+n.val+')">'+n.val+' · '+n.label+'</button>':'<span style="'+st+'">'+n.val+' · '+n.label+'</span>';
+  }).join('')+'</div>';
+}
+function gerGuardaCampos(){ GER_CAMPOS.forEach(function(k){ var e=ge(k); if(e) _ger.f[k]=e.value; }); }
+function gerSetNota(grupo,pid,v){ _ger[grupo][pid]=v; gerGuardaCampos(); gerDesenhar(); }
+function gerConcordaTudo(){ FORM_GERENCIA.perguntas.forEach(function(q){ if(_ger.auto[q.id]) _ger.dir[q.id]=_ger.auto[q.id]; }); gerGuardaCampos(); gerDesenhar(); }
+
+function gerAbrir(id,modo){
+  const av=gerLista().find(function(a){return a.id===id;}); if(!av) return;
+  if(modo==='auto'&&(!gerEhMeu(av)||av.status!=='rascunho')) return;
+  if(modo==='diretoria'&&!gerSouAdmin()) return;
+  const r=av.respostas||{};
+  _ger={id:id,modo:modo,auto:Object.assign({},r.auto||{}),dir:Object.assign({},r.diretoria||{}),f:{}};
+  const p=gerPessoa(av);
+  portModal((modo==='auto'?'Minha autoavaliação':'Avaliação da diretoria')+' · '+wEsc(p.nome||''),'<div style="font-size:11px;color:var(--text2);margin-top:-8px">'+FORM_GERENCIA.codigo+' · '+wEsc(av.periodo||'')+' · Avaliador: '+wEsc(av.gestor_nome||'Diretoria')+'</div><div id="ger-corpo"></div>',
+    'gerSalvar()',{width:'780px',saveLabel:modo==='auto'?'Enviar autoavaliação':'Salvar e deixar pronta para a reunião'});
+  gerDesenhar();
+}
+
+function gerDesenhar(){
+  const el=ge('ger-corpo'); if(!el) return;
+  const av=gerLista().find(function(a){return a.id===_ger.id;}); if(!av) return;
+  const r=av.respostas||{}, modo=_ger.modo;
+  const ant=gerAnterior(av), rAnt=ant?(ant.respostas||{}).diretoria||{}:null;
+  const fv=function(k,def){ return _ger.f[k]!==undefined?_ger.f[k]:(def||''); };
+  let h='<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+NOTAS.map(function(n){return '<span style="font-size:10px;padding:2px 8px;border-radius:99px;background:'+n.bg+';color:'+n.cor+';font-weight:600">'+n.val+' = '+n.label+'</span>';}).join('');
+  if(modo==='diretoria'&&gerSoma(_ger.auto)!=null) h+='<button type="button" class="btn btn-sm" style="margin-left:auto" onclick="gerConcordaTudo()">Concordo com todas as notas do gerente</button>';
+  h+='</div>';
+  if(modo==='diretoria'&&av.status==='rascunho') h+='<div style="background:var(--amber-bg);color:var(--amber-text);padding:8px 12px;border-radius:8px;font-size:12px">O gerente ainda não enviou a autoavaliação. Você pode avaliar mesmo assim, mas o ideal é esperar para comparar as duas visões.</div>';
+  if(modo==='diretoria') h+='<div style="font-size:11px;color:var(--text2)">O gerente não vê estas notas. Elas aparecem para ele na reunião e, depois de fechada, para o RH.</div>';
+  FORM_GERENCIA.perguntas.forEach(function(q,i){
+    h+='<div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg2)">';
+    h+='<div style="font-size:12px;font-weight:700;color:#0A2540">'+(i+1)+'. '+q.label+'</div><div style="font-size:11px;color:var(--text2);margin:2px 0 8px;line-height:1.5">'+q.desc+'</div>';
+    if(modo==='auto'){ h+=gerChips('auto',q.id,_ger.auto[q.id],true); }
+    else{
+      const dif=_ger.auto[q.id]&&_ger.dir[q.id]&&Number(_ger.auto[q.id])!==Number(_ger.dir[q.id]);
+      h+='<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">';
+      h+='<div style="flex:1;min-width:300px">'+gerChips('dir',q.id,_ger.dir[q.id],true)+'</div>';
+      h+='<div style="font-size:11px;color:var(--text2);display:flex;gap:10px;align-items:center">Gerente '+gerNota(_ger.auto[q.id])+(ant?' Ciclo anterior '+gerNota(rAnt[q.id]):'')+(dif?' <span style="color:var(--amber-text);font-weight:600">ajustada</span>':'')+'</div>';
+      h+='</div>';
+    }
+    h+='</div>';
+  });
+  const m=gerMedia(modo==='auto'?_ger.auto:_ger.dir), mAnt=ant?gerMedia(rAnt):null, fx=gerFaixa(m);
+  let evo='';
+  if(modo!=='auto'&&m!=null&&mAnt!=null){ const d=m-mAnt; evo=' <span style="font-size:11px;color:'+(d>0?'var(--green-text)':(d<0?'var(--red-text)':'var(--text3)'))+'">'+(d>0?'▲ ':(d<0?'▼ ':'= '))+(d?gerFmt(Math.abs(d)):'')+' vs. ciclo anterior</span>'; }
+  h+='<div style="padding:10px 14px;border-radius:10px;background:var(--bg2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="font-size:13px;font-weight:600">'+(modo==='auto'?'Média da sua autoavaliação: ':'Nota da diretoria (média dos 5): ')+gerFmt(m)+evo+'</span><span style="font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:'+fx.bg+';color:'+fx.cor+'">'+fx.label+'</span></div>';
+  if(modo==='auto'){
+    h+='<div class="fg" style="margin:0"><label class="fl">Comentário (opcional): o que você destaca do semestre</label><textarea class="fi" id="ger-auto-com" style="min-height:60px">'+wEsc(fv('ger-auto-com',r.auto_comentario))+'</textarea></div>';
+  } else {
+    if(r.auto_comentario) h+='<div style="padding:10px 14px;border-radius:10px;border:1px dashed var(--border);font-size:12px"><div style="font-size:10px;color:var(--text3)">Comentário do gerente na autoavaliação</div>'+wEsc(r.auto_comentario)+'</div>';
+    const sel=function(id,rot,val){ val=fv(id,val); return '<div class="fg" style="margin:0"><label class="fl">'+rot+'</label><select class="fi" id="'+id+'"><option value=""></option>'+['baixo','médio','alto'].map(function(o){return '<option'+(val===o?' selected':'')+'>'+o+'</option>';}).join('')+'</select></div>'; };
+    const txt=function(id,rot,val,full){ return '<div class="fg" style="margin:0;'+(full?'grid-column:1/-1':'')+'"><label class="fl">'+rot+'</label><textarea class="fi" id="'+id+'" style="min-height:54px">'+wEsc(fv(id,val))+'</textarea></div>'; };
+    h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;border:1px solid var(--border);border-radius:10px">';
+    h+=txt('ger-fortes','Pontos a manter',r.pontos_fortes)+txt('ger-desenv','Pontos a desenvolver',r.pontos_desenvolver);
+    h+=txt('ger-pdi','Plano para o próximo ciclo (até 5 ações, uma por linha, com prazo)',r.pdi,true);
+    h+=sel('ger-pot','Potencial',r.potencial)+sel('ger-risco','Risco de saída',r.risco_saida);
+    h+='<div class="fg" style="margin:0;grid-column:1/-1"><label class="fl">Sucessor (nome e prazo, ou "não tem")</label><input class="fi" id="ger-suc" value="'+wEsc(fv('ger-suc',r.sucessor))+'"></div>';
+    h+='<div style="grid-column:1/-1;font-size:10px;color:var(--text3)">Potencial, risco de saída e sucessor ficam só com a diretoria: não aparecem no documento da reunião nem no e-mail.</div>';
+    h+='</div>';
+    if(ant&&ant.respostas&&ant.respostas.pdi) h+='<div style="padding:10px 14px;border-radius:10px;background:var(--bg2);font-size:12px"><div style="font-size:10px;color:var(--text3)">Plano do ciclo anterior ('+wEsc(ant.periodo||'')+') · conferir o que foi cumprido</div><div style="white-space:pre-wrap">'+wEsc(ant.respostas.pdi)+'</div></div>';
+  }
+  el.innerHTML='<div style="display:flex;flex-direction:column;gap:10px">'+h+'</div>';
+}
+
+async function gerSalvar(){
+  const av=gerLista().find(function(a){return a.id===_ger.id;}); if(!av) return;
+  const r=Object.assign({},av.respostas||{}), modo=_ger.modo;
+  const falta=function(n){return FORM_GERENCIA.perguntas.filter(function(q){return !n[q.id];}).map(function(q){return q.label;});};
+  let novoSt=av.status;
+  if(modo==='auto'){
+    const f=falta(_ger.auto); if(f.length){ portErr('Dê uma nota para todos os itens. Faltam: '+f.join(', ')+'.'); return; }
+    r.auto=_ger.auto; r.auto_comentario=(ge('ger-auto-com')?.value||'').trim(); r.auto_em=new Date().toISOString();
+    novoSt='auto_enviada';
+  } else {
+    const f=falta(_ger.dir); if(f.length){ portErr('Dê uma nota para todos os itens. Faltam: '+f.join(', ')+'.'); return; }
+    const pdi=(ge('ger-pdi')?.value||'').trim();
+    if(pdi.split(/\n/).filter(function(l){return l.trim();}).length>5){ portErr('O plano tem no máximo 5 ações, uma por linha.'); return; }
+    r.diretoria=_ger.dir;
+    r.potencial=ge('ger-pot')?.value||''; r.risco_saida=ge('ger-risco')?.value||''; r.sucessor=(ge('ger-suc')?.value||'').trim();
+    r.pontos_fortes=(ge('ger-fortes')?.value||'').trim(); r.pontos_desenvolver=(ge('ger-desenv')?.value||'').trim(); r.pdi=pdi;
+    r.diretoria_em=new Date().toISOString();
+    if(av.status!=='avaliado') novoSt='em_reuniao';
+  }
+  portSaving(true);
+  try{
+    const obj={respostas:r,status:novoSt};
+    if(novoSt==='avaliado') obj.total=gerSoma(r.diretoria)||0;
+    await dbUpdate('rh_avaliacoes',av.id,obj);
+    rhAvaliacoes=rhAvaliacoes.map(function(a){return a.id===av.id?Object.assign({},a,obj):a;});
+    portClose();
+    showToast(modo==='auto'?'Autoavaliação enviada para a diretoria':'Notas salvas · avaliação pronta para a reunião','green');
+    render();
+  }catch(e){ portSaving(false); portErr('Não foi possível salvar: '+(e.message||e)); }
+}
+
+// Fecha depois da reunião: grava o total (o ciclo passa a contar como concluída), libera ao RH e abre o e-mail.
+async function gerFechar(id){
+  const av=gerLista().find(function(a){return a.id===id;}); if(!av||!gerSouAdmin()) return;
+  const r=Object.assign({},av.respostas||{});
+  if(gerSoma(r.diretoria)==null){ showToast('Confirme as notas antes de fechar','red'); return; }
+  r.fechada_em=new Date().toISOString();
+  const obj={respostas:r,status:'avaliado',total:gerSoma(r.diretoria),data_avaliacao:hojeLocalISO()};
+  await dbUpdate('rh_avaliacoes',id,obj);
+  rhAvaliacoes=rhAvaliacoes.map(function(a){return a.id===id?Object.assign({},a,obj):a;});
+  if(av.ciclo_id&&typeof cicloAtualizaProgresso==='function') await cicloAtualizaProgresso(av.ciclo_id);
+  showToast('Avaliação fechada · liberada ao RH','green');
+  render();
+  gerEmail(id);
+}
+
+// Documento da reunião (em tela, imprimível). Mostra notas, pontos e plano; não mostra potencial, risco nem sucessor.
+function gerDocumento(id){
+  const av=gerLista().find(function(a){return a.id===id;}); if(!av) return;
+  const p=gerPessoa(av), r=av.respostas||{}, ant=gerAnterior(av), rAnt=ant?(ant.respostas||{}).diretoria||{}:null;
+  const m=gerMedia(r.diretoria), fx=gerFaixa(m), mAnt=ant?gerMedia(rAnt):null;
+  const e=function(t){return wEsc(t||'');};
+  const cel=function(v){ var n=NOTAS.find(function(x){return x.val===Number(v);}); return n?'<span style="display:inline-block;min-width:26px;text-align:center;padding:3px 8px;border-radius:6px;background:'+n.bg+';color:'+n.cor+';font-weight:700">'+n.val+'</span>':'—'; };
+  const linhas=FORM_GERENCIA.perguntas.map(function(q,i){ return '<tr><td style="font-weight:700;width:24px">'+(i+1)+'</td><td><b>'+q.label+'</b><div style="color:#666;font-size:12px">'+q.desc+'</div></td><td class="c">'+cel((r.auto||{})[q.id])+'</td><td class="c">'+cel((r.diretoria||{})[q.id])+'</td>'+(ant?'<td class="c">'+cel(rAnt[q.id])+'</td>':'')+'</tr>'; }).join('');
+  const lista=function(t){ var l=String(t||'').split(/\n/).map(function(x){return x.trim();}).filter(Boolean); return l.length?'<ul>'+l.map(function(x){return '<li>'+e(x)+'</li>';}).join('')+'</ul>':'<div style="color:#999">—</div>'; };
+  const html='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Avaliação de gerente · '+e(p.nome)+'</title><style>body{font-family:Calibri,Arial,sans-serif;margin:0;padding:28px 36px;color:#111;font-size:14px}h1{font-size:22px;color:#1e3a8a;margin:0}table{width:100%;border-collapse:collapse;margin-top:14px}th{background:#1e3a8a;color:#fff;padding:8px 10px;text-align:left;font-weight:600}td{padding:9px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top}.c{text-align:center;width:90px}.box{border:1px solid #e5e7eb;border-radius:10px;padding:12px 16px;margin-top:14px}.t{font-size:12px;color:#1e3a8a;font-weight:700;text-transform:uppercase;letter-spacing:.03em;margin-bottom:6px}ul{margin:0;padding-left:20px}li{margin:3px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media print{.np{display:none}@page{size:A4;margin:12mm}body{padding:0}}</style></head><body>'
+    +'<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1e3a8a;padding-bottom:12px"><div><h1>Avaliação de gerente · '+e(av.periodo)+'</h1><div style="font-size:15px;margin-top:4px"><b>'+e(p.nome)+'</b> · '+e(p.cargo)+'</div><div style="font-size:12px;color:#666;margin-top:2px">'+FORM_GERENCIA.codigo+' · Avaliador: '+e(av.gestor_nome||'Diretoria')+'</div></div>'
+    +'<div style="text-align:right"><div style="font-size:12px;color:#666">Nota da diretoria (média dos 5)</div><div style="font-size:30px;font-weight:700;color:#1e3a8a">'+gerFmt(m)+'</div><div style="display:inline-block;padding:3px 12px;border-radius:99px;background:'+fx.bg+';color:'+fx.cor+';font-weight:700;font-size:12px">'+fx.label+'</div>'+(mAnt!=null?'<div style="font-size:12px;color:#666;margin-top:4px">Ciclo anterior: '+gerFmt(mAnt)+'</div>':'')+'</div></div>'
+    +'<div style="font-size:12px;color:#666;margin-top:10px">'+NOTAS.map(function(n){return n.val+' = '+n.label;}).join(' · ')+'</div>'
+    +'<table><thead><tr><th></th><th>Item</th><th class="c">Gerente</th><th class="c">Diretoria</th>'+(ant?'<th class="c">Ciclo anterior</th>':'')+'</tr></thead><tbody>'+linhas+'</tbody></table>'
+    +(r.auto_comentario?'<div class="box"><div class="t">Comentário do gerente</div>'+e(r.auto_comentario)+'</div>':'')
+    +'<div class="grid"><div class="box"><div class="t">Pontos a manter</div>'+lista(r.pontos_fortes)+'</div><div class="box"><div class="t">Pontos a desenvolver</div>'+lista(r.pontos_desenvolver)+'</div></div>'
+    +'<div class="box"><div class="t">Plano para o próximo ciclo</div>'+lista(r.pdi)+'</div>'
+    +(ant&&ant.respostas&&ant.respostas.pdi?'<div class="box" style="background:#f8fafc"><div class="t">Plano do ciclo anterior</div>'+lista(ant.respostas.pdi)+'</div>':'')
+    +(av.status==='avaliado'?'<div style="font-size:12px;color:#666;margin-top:14px">Avaliação fechada em '+(r.fechada_em?new Date(r.fechada_em).toLocaleDateString('pt-BR'):'')+'.</div>':'')
+    +'<div class="np" style="margin-top:18px"><button onclick="window.print()" style="padding:8px 16px;border:none;border-radius:8px;background:#1e3a8a;color:#fff;font-size:13px;cursor:pointer">Imprimir</button></div>'
+    +'</body></html>';
+  const w=window.open('','_blank'); if(!w){ showToast('Libere as janelas pop-up para abrir o documento','red'); return; }
+  w.document.write(html); w.document.close();
+}
+
+// E-mail de retorno: texto pronto para copiar (o Robson envia pelo e-mail dele).
+function gerEmailTexto(av){
+  const p=gerPessoa(av), r=av.respostas||{}, m=gerMedia(r.diretoria), fx=gerFaixa(m);
+  const nome=String(p.nome||'').split(' ')[0]||'';
+  const ls=function(t){ return String(t||'').split(/\n/).map(function(x){return x.trim();}).filter(Boolean); };
+  const juntar=function(a){ return a.length<2?(a[0]||''):a.slice(0,-1).join('; ')+' e '+a[a.length-1]; };
+  const man=ls(r.pontos_fortes), des=ls(r.pontos_desenvolver), pdi=ls(r.pdi);
+  const notas=FORM_GERENCIA.perguntas.map(function(q){ var n=NOTAS.find(function(x){return x.val===Number((r.diretoria||{})[q.id]);}); return q.label+' '+(n?n.val:'—'); }).join(' · ');
+  let t='Assunto: Avaliação de gerente – '+(av.periodo||'').replace('_','/')+' · resumo da nossa conversa\n\n';
+  t+='Bom dia, '+nome+'.\n\n';
+  t+='Obrigado pela conversa. Registro aqui o resumo da sua avaliação do ciclo: no geral, '+fx.label.toLowerCase()+' (média '+gerFmt(m)+'; '+notas+'). '
+    +(man.length?'Como pontos a manter, destaco '+juntar(man)+'. ':'')+(des.length?'Como pontos a desenvolver, '+juntar(des)+'.':'')+'\n\n';
+  t+='Para o próximo ciclo, combinamos:\n'+(pdi.length?pdi.map(function(x){return '- '+x;}).join('\n'):'- (sem ações registradas)')+'\n\n';
+  t+='Voltamos a esses pontos na próxima avaliação.\n\nRobson';
+  return t;
+}
+function gerEmail(id){
+  const av=gerLista().find(function(a){return a.id===id;}); if(!av) return;
+  portModal('E-mail de retorno · '+wEsc(gerPessoa(av).nome||''),'<div style="font-size:12px;color:var(--text2);margin-top:-6px">Texto pronto para copiar e enviar ao gerente. Pode ajustar antes de copiar.</div><textarea class="fi" id="ger-email-txt" style="min-height:320px;font-family:inherit;font-size:13px;line-height:1.5">'+wEsc(gerEmailTexto(av))+'</textarea>',
+    "(function(){var t=ge('ger-email-txt');t.select();try{navigator.clipboard.writeText(t.value);}catch(e){document.execCommand('copy');}showToast('Texto copiado','green');})()",{width:'720px',saveLabel:'Copiar texto'});
+}
+
+// Aviso na home do gerente quando a autoavaliação está aberta.
+function gerAvisos(add){
+  const minha=gerLista().find(function(a){return gerEhMeu(a)&&a.status==='rascunho';});
+  if(minha) add('RH',1,'Sua autoavaliação de gerente está aberta','Sua autoavaliação de gerente está aberta','rh-avaliacoes');
+}
+
+
 
 // ── PAINEL DE COBERTURA DO CICLO ──
 // Mostra, antes de gerar qualquer rascunho, se todo gestor tem seus liderados
@@ -24521,6 +24770,8 @@ function rRHAvaliacoes(){
   let _visiveis = 0;
   const _escopo = escopoAvaliacaoIds();
   const avalFiltradas = rhAvaliacoes.filter(function(av){
+    // Avaliação de gerente só entra na lista depois de fechada pela diretoria (até lá fica no painel próprio).
+    if(av.tipo_formulario==='gerencia' && av.status!=='avaliado') return false;
     // Gestor só enxerga a própria cadeia; RH e admin veem tudo.
     if(_escopo!==null && !_escopo.has(av.pessoa_id)) return false;
     // Preenchida = tem nota OU foi explicitamente marcada como avaliada/homologada.
@@ -24533,9 +24784,9 @@ function rRHAvaliacoes(){
     const pessoa=pessoas.find(p=>p.id===av.pessoa_id);
     // Nota 0 em rascunho significa "ninguém respondeu", não desempenho ruim.
     const _preench=(Number(av.total)||0)>0||['avaliado','homologado'].includes(av.status);
-    const perf=_preench?getPerformanceLabel(av.total||0)
+    const perf=_preench?getPerformanceLabel(av.total||0,av.tipo_formulario)
       :{label:'Não avaliado',bg:'var(--bg2)',cor:'var(--text3)'};
-    const form=av.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+    const form=formDoTipo(av.tipo_formulario);
     const _nomeN = avalNorm(pessoa?.nome||'');
     const _casa = !_busca || _nomeN.indexOf(_busca)>=0;
     if(_casa) _visiveis++;
@@ -24561,6 +24812,7 @@ ${av.total>0?`<button class="bicon btn-sm" title="Imprimir" onclick="imprimirAva
 
   return`
   ${rCicloCobertura()}
+  ${rGerentesPainel()}
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px">
     <div style="display:flex;align-items:center;gap:8px">
       <div id="aval-count" style="font-size:13px;color:var(--text2)">${_busca?_visiveis+' de '+avalFiltradas.length:avalFiltradas.length} avaliação(ões)</div>
@@ -24783,6 +25035,7 @@ async function delAvaliacao(id){
 
 function verAvaliacao(id){
   const av=rhAvaliacoes.find(x=>x.id===id);if(!av)return;
+  if(av.tipo_formulario==='gerencia'){ if(av.status==='avaliado') gerDocumento(id); else gerAbrir(id,gerSouAdmin()?'diretoria':'auto'); return; }
   abrirFormAvaliacao(av.tipo_formulario,id);
 }
 
@@ -24797,10 +25050,10 @@ function imprimirExperiencia(id){
   const cc=CONCL[(av.conclusao||'').toLowerCase()]||[(av.conclusao||'\u2014').toUpperCase(),'#0A2540','#e6eef5'];
   const parcelaLbl=(av.parcela===1?'1\u00aa Avalia\u00e7\u00e3o \u00b7 45 dias':'2\u00aa Avalia\u00e7\u00e3o \u00b7 90 dias');
   const per=(av.data_inicio&&av.data_fim)?(new Date(av.data_inicio+'T00:00').toLocaleDateString('pt-BR')+' a '+new Date(av.data_fim+'T00:00').toLocaleDateString('pt-BR')):'\u2014';
-  const form=av.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+  const form=formDoTipo(av.tipo_formulario);
   const pessoa=pessoas.find(p=>p.id===av.pessoa_id);
   const respostas=av.respostas||{};
-  const perf=getPerformanceLabel(av.total||0);
+  const perf=getPerformanceLabel(av.total||0,av.tipo_formulario);
   const hojeStr=new Date().toLocaleDateString('pt-BR');
   let LOGO='';
   const m=document.documentElement.innerHTML.match(/data:image\/png;base64,[A-Za-z0-9+/=]{5000,}/);
@@ -24947,10 +25200,11 @@ function imprimirExperiencia(id){
 
 function imprimirAvaliacao(id){
   const av=rhAvaliacoes.find(x=>x.id===id);if(!av)return;
-  const form=av.tipo_formulario==='lideranca'?FORM_LIDERANCA:FORM_FUNCIONARIO;
+  if(av.tipo_formulario==='gerencia'){ gerDocumento(id); return; }
+  const form=formDoTipo(av.tipo_formulario);
   const pessoa=pessoas.find(p=>p.id===av.pessoa_id);
   const respostas=av.respostas||{};
-  const perf=getPerformanceLabel(av.total||0);
+  const perf=getPerformanceLabel(av.total||0,av.tipo_formulario);
   const hojeStr=new Date().toLocaleDateString('pt-BR');
   let LOGO='';
   const m=document.documentElement.innerHTML.match(/data:image\/png;base64,[A-Za-z0-9+/=]{5000,}/);
