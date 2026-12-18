@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1544 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1545 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1902,7 +1902,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1544';
+const APP_VERSION='v1.0.1545';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -52245,7 +52245,100 @@ function fzLinhas(){
   L.sort(function(a,z){ return String(z.data).localeCompare(String(a.data)); });
   return L;
 }
+// ══════════════════════════════════════════════════════════
+//  v1.0.1545 · WMS › Fiscal › Retornos — fila das notas de retorno (5906/5907)
+//  Só acompanhamento: a nota é preparada pelo gatilho do cliente (CASCO na NF de venda; Biobalance no fechamento do dia, 23:30).
+// ══════════════════════════════════════════════════════════
+var _fzr={ok:false,busy:false,erro:'',lista:[],dias:30,so_pend:false,abre:null,itens:{}};
+async function fzrCarregar(force){
+  if(_fzr.busy||(_fzr.ok&&!force)) return;
+  _fzr.busy=true; _fzr.erro='';
+  try{
+    var desde=new Date(Date.now()-_fzr.dias*86400000).toISOString();
+    _fzr.lista=await dbSelect('fiscal_retornos','company_id=eq.'+company.id+'&created_at=gte.'+desde+'&select=id,cliente_id,nf_venda_chave,nf_venda_numero,comprador_nome,pedido_ids,operacao,status,pendencias,valor,serie,nnf,chave,cstat,motivo,tentativas,emitido_em,created_at,updated_at&order=updated_at.desc&limit=1000')||[];
+  }catch(e){ _fzr.erro='Erro ao carregar os retornos: '+((e&&e.message)||e); }
+  _fzr.ok=true; _fzr.busy=false;
+  if(curPage==='wms-fiscal'&&_fz.tab==='retornos'){ var c=ge('content'); if(c) c.innerHTML=rWmsFiscal(); }
+}
+function fzrSet(k,v){ _fzr[k]=v; if(k==='dias'){ _fzr.ok=false; fzrCarregar(true); return; } var c=ge('content'); if(c&&curPage==='wms-fiscal') c.innerHTML=rWmsFiscal(); }
+function fzrRegra(cli){
+  var r=(cli&&cli.parametros&&cli.parametros.retorno)||null; if(!r) return null;
+  var quando=r.gatilho==='nf_venda'?'Ao chegar a NF de venda do cliente':(r.gatilho==='fim_do_dia'?('No fechamento do dia, às '+(r.corte||'23:30')+', com tudo o que foi carregado no dia'):(r.gatilho==='por_os'?'Uma nota por OS (aguarda o cliente operar no WMS)':(r.gatilho||'—')));
+  var ref=r.gatilho==='nf_venda'?'Uma nota por NF de venda':(r.gatilho==='fim_do_dia'?'Uma nota por dia':(r.gatilho==='por_os'?'Uma nota por OS':'—'));
+  return {nota:(r.cfop||'—')+' · '+(r.tipo==='simbolico'?'retorno simbólico':'retorno físico'),quando:quando,ref:ref};
+}
+function fzrSit(x){
+  var st=String(x.status||'');
+  if(st==='autorizada') return {t:'Autorizada'+(x.nnf?' · NF '+x.nnf:''),c:'ok',g:'ok'};
+  if(st==='emitindo') return {t:'Enviando à NDD',c:'ne',g:'fila'};
+  if(st==='rejeitada') return {t:'Rejeitada'+(x.cstat?' · '+x.cstat:''),c:'er',g:'rej'};
+  if(st==='sem_entrada') return {t:'Com pendência',c:'am',g:'pend'};
+  if(st==='pronta') return {t:'Pronta · aguardando envio à NDD',c:'ne',g:'fila'};
+  return {t:st||'—',c:'ne',g:'fila'};
+}
+function fzrOrigem(x){
+  if(x.operacao==='retorno_fisico_dia'){ var n=Array.isArray(x.pedido_ids)?x.pedido_ids.length:0; return 'Fechamento do dia '+(x.nf_venda_numero||'')+'<div style="font-size:11px;color:var(--text3)">'+n+' pedido'+(n===1?'':'s')+' carregado'+(n===1?'':'s')+'</div>'; }
+  return 'NF de venda '+qEsc(x.nf_venda_numero||'—')+(x.comprador_nome?'<div style="font-size:11px;color:var(--text3)">'+qEsc(x.comprador_nome)+'</div>':'');
+}
+async function fzrAbrir(id){
+  _fzr.abre=_fzr.abre===id?null:id;
+  if(_fzr.abre&&!_fzr.itens[id]){
+    try{ _fzr.itens[id]=await dbSelect('fiscal_retorno_itens','retorno_id=eq.'+id+'&order=n')||[]; }catch(e){ _fzr.itens[id]=[]; }
+  }
+  var c=ge('content'); if(c&&curPage==='wms-fiscal') c.innerHTML=rWmsFiscal();
+}
+function rFzRetornos(){
+  if(!_fzr.ok){ fzrCarregar(); return '<div style="padding:30px;color:var(--text2)"><span class="spin"></span> Carregando os retornos…</div>'; }
+  if(_fzr.erro) return '<div style="padding:14px;border-radius:10px;background:var(--red-bg);color:var(--red-text);font-size:13px">'+qEsc(_fzr.erro)+'</div>';
+  var hoje=fzHoje(), L=_fzr.lista.filter(function(x){ return (!_fz.dep||x.cliente_id===_fz.dep)&&(!_fzr.so_pend||['sem_entrada','rejeitada'].indexOf(x.status)>=0); });
+  var b=String(_fz.busca||'').trim().toLowerCase();
+  if(b) L=L.filter(function(x){ return [x.nf_venda_numero,x.nf_venda_chave,x.comprador_nome,x.chave,fzCli(x.cliente_id)].join(' ').toLowerCase().indexOf(b)>=0; });
+  var cnt=function(f){ return _fzr.lista.filter(f).length; };
+  var card=function(l,n,cor){ return '<div style="background:var(--bg2);border-radius:10px;padding:10px 14px;min-width:150px;flex:1"><div style="font-size:11.5px;color:var(--text3)">'+l+'</div><div style="font-size:20px;font-weight:700'+(cor?';color:'+cor:'')+'">'+Number(n).toLocaleString('pt-BR')+'</div></div>'; };
+  var h='<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">'
+    +card('Autorizadas hoje',cnt(function(x){return x.status==='autorizada'&&String(x.emitido_em||'').slice(0,10)===hoje;}))
+    +card('Na fila',cnt(function(x){return x.status==='pronta'||x.status==='emitindo';}))
+    +card('Com pendência',cnt(function(x){return x.status==='sem_entrada';}),'var(--amber-text,#92400e)')
+    +card('Rejeitadas',cnt(function(x){return x.status==='rejeitada';}),'var(--red-text,#991b1b)')+'</div>';
+  var regras=(clientes||[]).filter(function(c){return c.parametros&&c.parametros.retorno;});
+  if(regras.length){
+    h+='<div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px"><div style="font-size:13px;font-weight:700;margin-bottom:8px">Regra de cada cliente</div><table style="width:100%;border-collapse:collapse"><tr><th style="'+Q_TH+'">Cliente</th><th style="'+Q_TH+'">Nota</th><th style="'+Q_TH+'">Quando sai</th><th style="'+Q_TH+'">Referência</th></tr>'
+      +regras.map(function(c){ var r=fzrRegra(c); return '<tr><td style="'+Q_TD+'">'+qEsc(c.nome||'')+'</td><td style="'+Q_TD+'">'+r.nota+'</td><td style="'+Q_TD+'">'+r.quando+'</td><td style="'+Q_TD+'">'+r.ref+'</td></tr>'; }).join('')+'</table></div>';
+  }
+  h+='<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><select class="fi" style="width:auto" onchange="fzrSet(\'dias\',Number(this.value))">'+[7,30,60].map(function(d){return '<option value="'+d+'"'+(_fzr.dias===d?' selected':'')+'>Últimos '+d+' dias</option>';}).join('')+'</select>'
+    +'<label style="font-size:12.5px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox"'+(_fzr.so_pend?' checked':'')+' onchange="fzrSet(\'so_pend\',this.checked)"> Só pendências e rejeitadas</label></div>';
+  if(!L.length) return h+'<div style="padding:26px;text-align:center;color:var(--text3);font-size:13px">Nenhuma nota de retorno neste filtro.</div>';
+  var cores={ok:['var(--green-bg,#dcfce7)','var(--green-text,#166534)'],am:['var(--amber-bg,#fef3c7)','var(--amber-text,#92400e)'],er:['var(--red-bg,#fee2e2)','var(--red-text,#991b1b)'],ne:['#dbeafe','#1e40af']};
+  h+='<div style="overflow-x:auto;border:1px solid var(--border);border-radius:10px"><table style="width:100%;border-collapse:collapse"><tr><th style="'+Q_TH+'">Data</th><th style="'+Q_TH+'">Cliente</th><th style="'+Q_TH+'">Origem</th><th style="'+Q_TH+'">Situação</th><th style="'+Q_TH+';text-align:right">Valor</th></tr>';
+  L.slice(0,500).forEach(function(x){
+    var s=fzrSit(x), cc=cores[s.c]||cores.ne, pend=Array.isArray(x.pendencias)?x.pendencias:[];
+    var det=s.g==='pend'&&pend.length?'<div style="font-size:11px;color:var(--text2);margin-top:3px">'+pend.slice(0,3).map(function(p){return qEsc(p.sku)+' · '+Number(p.qtd||0).toLocaleString('pt-BR')+' · '+qEsc(p.motivo||'');}).join('<br>')+(pend.length>3?'<br>+ '+(pend.length-3)+' itens':'')+'</div>':(s.g==='rej'&&x.motivo?'<div style="font-size:11px;color:var(--text2);margin-top:3px">'+qEsc(x.motivo)+'</div>':'');
+    h+='<tr style="cursor:pointer" onclick="fzrAbrir(\''+x.id+'\')" title="Ver os itens e as notas de entrada referenciadas"><td style="'+Q_TD+';white-space:nowrap">'+fzData(x.updated_at||x.created_at)+'</td><td style="'+Q_TD+'">'+qEsc(fzCli(x.cliente_id))+'</td><td style="'+Q_TD+'">'+fzrOrigem(x)+'</td>'
+      +'<td style="'+Q_TD+'"><span style="display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:'+cc[0]+';color:'+cc[1]+'">'+s.t+'</span>'+det+'</td><td style="'+Q_TD+';text-align:right;white-space:nowrap">'+fzMoeda(x.valor)+'</td></tr>';
+    if(_fzr.abre===x.id){
+      var it=_fzr.itens[x.id]||[], nfs={}; it.forEach(function(i){ if(i.entrada_numero) nfs[i.entrada_numero]=1; });
+      h+='<tr><td colspan="5" style="padding:10px 14px;background:var(--bg2)"><div style="font-size:12px;margin-bottom:6px"><b>'+it.length+' ite'+(it.length===1?'m':'ns')+'</b> · notas de entrada referenciadas: '+(Object.keys(nfs).join(', ')||'—')+'</div>'
+        +(it.length?'<table style="width:100%;border-collapse:collapse"><tr><th style="'+Q_TH+'">Produto</th><th style="'+Q_TH+'">NF de entrada / item</th><th style="'+Q_TH+';text-align:right">Quantidade</th><th style="'+Q_TH+';text-align:right">Valor</th></tr>'
+          +it.map(function(i){ return '<tr><td style="'+Q_TD+'">'+qEsc(i.sku)+' · '+qEsc(i.descricao||'')+'</td><td style="'+Q_TD+'">'+qEsc(i.entrada_numero||'—')+' / '+(i.entrada_item_nf||'—')+'</td><td style="'+Q_TD+';text-align:right">'+Number(i.qtd||0).toLocaleString('pt-BR')+' '+qEsc(i.unidade||'')+'</td><td style="'+Q_TD+';text-align:right">'+fzMoeda(i.valor_total)+'</td></tr>'; }).join('')+'</table>':'<div style="font-size:12px;color:var(--text3)">Sem itens prontos: resolva as pendências para a nota sair.</div>')
+        +'</td></tr>';
+    }
+  });
+  h+='</table></div><div style="font-size:11.5px;color:var(--text3);margin-top:8px">Não há botão de emitir: cada nota é preparada sozinha no gatilho do cliente. A emissão pela NDD está em homologação.</div>';
+  return h;
+}
+function rWmsFiscalRet(){
+  var aba=function(k,l){ return '<button class="btn btn-sm" style="'+(_fz.tab===k?'background:#1e3a8a;color:#fff;border-color:#1e3a8a':'')+'" onclick="fzSet(\'tab\',\''+k+'\')">'+l+'</button>'; };
+  var ids={}; (_fzr.lista||[]).forEach(function(x){ if(x.cliente_id) ids[x.cliente_id]=1; }); (clientes||[]).forEach(function(c){ if(c.parametros&&c.parametros.retorno) ids[c.id]=1; });
+  var deps=Object.keys(ids).map(function(i){return {id:i,nome:fzCli(i)};}).sort(function(a,b){return a.nome.localeCompare(b.nome);});
+  return '<div style="max-width:1280px;margin:0 auto;padding:4px">'
+    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><b style="font-size:19px">Fiscal · Central de documentos</b>'+aba('entrada','Entrada')+aba('saida','Saída')+aba('retornos','Retornos')
+    +'<span style="margin-left:auto"></span><button class="btn btn-sm" onclick="fzrCarregar(true)">↻ Atualizar</button></div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px"><select class="fi" style="width:auto;min-width:190px" onchange="fzSet(\'dep\',this.value)"><option value="">Todos os clientes</option>'+deps.map(function(d){return '<option value="'+d.id+'"'+(_fz.dep===d.id?' selected':'')+'>'+qEsc(d.nome)+'</option>';}).join('')+'</select>'
+    +'<input class="fi" style="flex:1;min-width:180px" placeholder="NF de venda, chave ou destinatário" value="'+qEsc(_fz.busca||'')+'" onchange="fzSet(\'busca\',this.value)"></div>'
+    +rFzRetornos()+'</div>';
+}
 function rWmsFiscal(){
+  if(_fz.tab==='retornos') return rWmsFiscalRet();
   if(!_fz.ok){ fzCarregar(); return '<div style="padding:30px;color:var(--text2)"><span class="spin"></span> Carregando os documentos…</div>'; }
   var L=fzLinhas(), ent=_fz.tab==='entrada';
   var aba=function(k,l){ return '<button class="btn btn-sm" style="'+(_fz.tab===k?'background:#1e3a8a;color:#fff;border-color:#1e3a8a':'')+'" onclick="fzSet(\'tab\',\''+k+'\')">'+l+'</button>'; };
@@ -52256,7 +52349,7 @@ function rWmsFiscal(){
   var cards=ent?(card('Documentos',L.length)+card('Com saldo em aberto',L.filter(function(x){return x.grupo==='aberto';}).length)+card('Aguardando cobertura',L.filter(function(x){return x.grupo==='cobertura';}).length)+card('Sem chave da NF',L.filter(function(x){return x.grupo==='sem_chave';}).length))
                :(card('Documentos',L.length)+card('Divergentes do pedido',L.filter(function(x){return x.grupo==='divergente';}).length)+card('Sem pedido',L.filter(function(x){return x.grupo==='sem_pedido';}).length)+card('Com carta de correção',L.filter(function(x){return x.cce>0;}).length));
   var h='<div style="max-width:1280px;margin:0 auto;padding:4px">'
-    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><b style="font-size:19px">Fiscal · Central de documentos</b>'+aba('entrada','Entrada')+aba('saida','Saída')
+    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><b style="font-size:19px">Fiscal · Central de documentos</b>'+aba('entrada','Entrada')+aba('saida','Saída')+aba('retornos','Retornos')
     +'<span style="margin-left:auto"></span><button class="btn btn-sm" onclick="fzCarregar(true)">↻ Atualizar</button><button class="btn btn-sm" onclick="fzExcel()">Excel</button></div>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">'
     +'<select class="fi" style="width:auto;min-width:190px" onchange="fzSet(\'dep\',this.value)"><option value="">Todos os clientes</option>'+deps.map(function(d){return '<option value="'+d.id+'"'+(_fz.dep===d.id?' selected':'')+'>'+qEsc(d.nome)+'</option>';}).join('')+'</select>'
