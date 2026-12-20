@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1548 | Gerado: 2026-12-20 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1549 | Gerado: 2026-12-20 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1902,7 +1902,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1548';
+const APP_VERSION='v1.0.1549';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -44988,6 +44988,7 @@ function wmsGerarListasModal(){
 //     → empenha e gera a lista pedido a pedido (que vai direto para o coletor). Faltou saldo → "aguardando saldo" (regra de sempre).
 //     Roda em qualquer sessão da Torre com o WMS carregado; a trava no banco (wms_os_auto_claim) impede duas telas de gerar a mesma OS.
 var _osAutoRodando=false;
+var _osAutoProdEm={};   // v1.0.1549 (CH-0181)
 // v1.0.1325: o pedido do portal chega já EMPENHADO (não só 'importado'): entra qualquer pedido ainda sem lista e fora destas situações
 var WMS_OS_AUTO_FORA=['aguardando_aprovacao','ajustado','ajuste_recusado','em_separacao','separado','conferido','em_conferencia','em_romaneio','expedido','embarcado','carregado','faturado','concluido','cancelado','excluido','aguardando_saldo'];
 // v1.0.1483: tipo da lista da OS automática por depositante (clientes.parametros.os_auto_tipo = pedido_a_pedido | pedido_frentes); padrão: pedido a pedido
@@ -45012,6 +45013,15 @@ async function wmsOsAutoTick(manual){
     // garante os pedidos e itens na memória para a geração da lista
     cand.forEach(function(p){ if(!wmsPedidos.some(function(x){return x.id===p.id;})) wmsPedidos.push(p); else wmsPedidos=wmsPedidos.map(function(x){return x.id===p.id?Object.assign({},x,p):x;}); });
     try{ var its=await dbSelect('wms_pedido_itens','pedido_id=in.('+cand.map(function(p){return p.id;}).join(',')+')')||[]; its.forEach(function(it){ if(!wmsPedidoItens.some(function(x){return x.id===it.id;})) wmsPedidoItens.push(it); }); }catch(_i){}
+    // v1.0.1549 (CH-0181): a tela pode estar em outra unidade, sem o cadastro dos produtos do pedido (o múltiplo virava 0 e saía uma tarefa por unidade) → busca os que faltam
+    try{ var _cliFalta=[];
+      cand.forEach(function(p){ if(_cliFalta.indexOf(p.cliente_id)<0 && !(Date.now()-(_osAutoProdEm[p.cliente_id]||0)<600000) && wmsPedidoItens.some(function(it){ return it.pedido_id===p.id && !wmsProdutoDe(it.produto_id,it.sku,p.cliente_id); })) _cliFalta.push(p.cliente_id); });
+      for(var _k=0;_k<_cliFalta.length;_k++){
+        _osAutoProdEm[_cliFalta[_k]]=Date.now();   // produto sem cadastro de verdade: não relê a cada minuto (10 min)
+        var _ps=await dbSelectAll('wms_produtos','company_id=eq.'+company.id+'&cliente_id=eq.'+_cliFalta[_k]).catch(function(){return [];})||[];
+        _ps.forEach(function(x){ if(!wmsProdutos.some(function(y){return y.id===x.id;})) wmsProdutos.push(x); });
+      }
+    }catch(_pf){}
     for(var i=0;i<Math.min(cand.length,10);i++){
       var p=cand[i], ok=false;
       try{ ok=await dbRpc('wms_os_auto_claim',{p_pedido:p.id}); }catch(_c){ ok=false; console.warn('[OS auto] trava',_c); }
