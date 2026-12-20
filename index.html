@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1550 | Gerado: 2026-12-20 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1551 | Gerado: 2026-12-20 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -903,6 +903,10 @@ body:has(#col-acao-btn) #col-bigbtn{display:none!important}   /* v1.0.1279: um b
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Pipeline</span>
         </button>
+        <button class="navitem sub" id="nav-campanhas" onclick="pg('campanhas')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+          <span>Campanhas</span>
+        </button>
         <button class="navitem sub" id="nav-tarefas" onclick="pg('tarefas')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           <span>Tarefas</span>
@@ -1257,6 +1261,170 @@ const SB_URL='https://trngaecaurksscwmkfsf.supabase.co';
 const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRybmdhZWNhdXJrc3Njd21rZnNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxNjY0NTYsImV4cCI6MjA5Mzc0MjQ1Nn0.VLi1x7l6dPooKRtuC6K2sY4K_2-0L2n4FvaqaaYU8I4';
 
 const STAGES=['Prospecção','Negociação','Fechado','Perdido'];
+// v1.0.1551: etapas do pipeline por empresa (companies.modulos.etapas); sem configuração, as 4 etapas padrão
+function etapasPipeline(){ try{ var m=(typeof company!=='undefined'&&company&&company.modulos)||null; if(m&&Array.isArray(m.etapas)&&m.etapas.length) return m.etapas; }catch(e){} return STAGES; }
+function crmCoresEtapas(L){ var base=['var(--bar2)','var(--bar)','#7c8db5','#9a7cb5','#b5957c']; var i=0; return L.map(function(s){ if(s==='Fechado') return 'var(--green)'; if(s==='Perdido') return 'var(--red)'; return base[(i++)%base.length]; }); }
+// ── v1.0.1551: Campanhas do CRM ──
+var crmCampanhas=[], _crmCampCid=null, pipelineCampanha='todas', _crmCampAberta=null;
+var CRM_CANAIS={linkedin:'LinkedIn',instagram:'Instagram',google:'Google',email:'E-mail',indicacao:'Indicação',evento:'Evento',outro:'Outro'};
+var CRM_CANAL_MEIO={linkedin:'social',instagram:'social',google:'cpc',email:'email',indicacao:'referral',evento:'evento',outro:'outro'};
+var CRM_CAMP_STATUS={planejada:['Planejada','var(--gray-bg)','var(--gray-text)'],ativa:['Ativa','var(--green-bg)','var(--green-text)'],pausada:['Pausada','var(--amber-bg)','var(--amber-text)'],encerrada:['Encerrada','var(--bg3)','var(--text3)']};
+function crmCampGarantir(){
+  var cid=(typeof company!=='undefined'&&company&&company.id)||null;
+  if(!cid){ crmCampanhas=[]; _crmCampCid=null; return; }
+  if(_crmCampCid===cid) return;
+  _crmCampCid=cid;
+  dbSelect('crm_campanhas','company_id=eq.'+cid+'&order=created_at.desc').then(function(v){
+    if(_crmCampCid!==cid) return;
+    crmCampanhas=Array.isArray(v)?v:[];
+    if(curPage==='campanhas'||curPage==='pipeline') render();
+  }).catch(function(e){ console.warn('crm_campanhas:',e); crmCampanhas=[]; });
+}
+function crmCampSlug(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)||'campanha'; }
+function crmCampLink(c){
+  var m=(company&&company.modulos)||{};
+  var base=(c.url_destino||m.site_url||'').trim();
+  if(!base) return '';
+  var q='utm_source='+encodeURIComponent(c.canal||'outro')+'&utm_medium='+encodeURIComponent(CRM_CANAL_MEIO[c.canal]||'outro')+'&utm_campaign='+encodeURIComponent(c.slug||'');
+  return base+(base.indexOf('?')>=0?'&':'?')+q;
+}
+function crmCampNome(id){ var c=crmCampanhas.find(function(x){return x.id===id;}); return c?c.nome:''; }
+function crmCampTag(id){ var n=crmCampNome(id); return n?'<div style="font-size:10px;margin-top:4px;display:inline-block;background:var(--purple-bg);color:var(--purple-text);border-radius:4px;padding:1px 6px">'+esc(n)+'</div>':''; }
+function crmCampSelectHtml(sel){
+  if(!crmCampanhas.length) return '';
+  return '<div class="fg"><label class="fl">Campanha de origem</label><select class="fi" id="fdcamp"><option value="">— sem campanha —</option>'
+    +crmCampanhas.map(function(c){ return '<option value="'+c.id+'"'+(c.id===sel?' selected':'')+'>'+esc(c.nome)+' · '+esc(CRM_CANAIS[c.canal]||c.canal)+'</option>'; }).join('')+'</select></div>';
+}
+function crmCampFiltroBar(){
+  if(!crmCampanhas.length) return '';
+  return '<div class="sechdr" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="sectitle">Campanha:</span>'
+    +'<select class="fi" style="width:auto;padding:5px 10px;font-size:12px" onchange="filterPipelineCamp(this.value)">'
+    +'<option value="todas"'+(pipelineCampanha==='todas'?' selected':'')+'>Todas</option>'
+    +'<option value="sem"'+(pipelineCampanha==='sem'?' selected':'')+'>Sem campanha</option>'
+    +crmCampanhas.map(function(c){ return '<option value="'+c.id+'"'+(pipelineCampanha===c.id?' selected':'')+'>'+esc(c.nome)+'</option>'; }).join('')
+    +'</select></div></div>';
+}
+function filterPipelineCamp(v){ pipelineCampanha=v; var el=ge('pipeline-board'); if(el) el.innerHTML=renderPipelineBoard(); }
+function crmCampAbrirPipeline(id){ _crmPipeCampPendente=id; pg('pipeline'); }
+var _crmPipeCampPendente=null;
+function crmCampStats(c){
+  var ds=(deals||[]).filter(function(d){ return d.campanha_id===c.id; });
+  var ab=ds.filter(function(d){ return d.stage!=='Fechado'&&d.stage!=='Perdido'; });
+  var fe=ds.filter(function(d){ return d.stage==='Fechado'; });
+  var pe=ds.filter(function(d){ return d.stage==='Perdido'; });
+  var soma=function(L){ return L.reduce(function(s,d){ return s+Number(d.value||0); },0); };
+  var gasto=Number(c.verba_gasta||0);
+  return {n:ds.length,ds:ds,nAb:ab.length,vAb:soma(ab),nFe:fe.length,vFe:soma(fe),nPe:pe.length,
+    conv:(fe.length+pe.length)?fe.length/(fe.length+pe.length):null,
+    cpl:ds.length?gasto/ds.length:null, cac:fe.length?gasto/fe.length:null, gasto:gasto};
+}
+function crmFmt0(v){ return 'R$ '+Math.round(Number(v||0)).toLocaleString('pt-BR'); }
+function crmPer(c){ var f=function(d){ if(!d) return ''; var p=d.split('-'); return p[2]+'/'+p[1]; }; if(!c.inicio&&!c.fim) return 'sem período'; return (f(c.inicio)||'…')+' a '+(f(c.fim)||'…'); }
+function rCampanhas(){
+  crmCampGarantir();
+  var cid=(company&&company.id)||null;
+  if(!cid) return '<div class="empty"><p>Selecione uma empresa para ver as campanhas.</p></div>';
+  var L=crmCampanhas, tot={n:0,vAb:0,nFe:0,vFe:0,gasto:0,prev:0};
+  L.forEach(function(c){ var s=crmCampStats(c); tot.n+=s.n; tot.vAb+=s.vAb; tot.nFe+=s.nFe; tot.vFe+=s.vFe; tot.gasto+=s.gasto; tot.prev+=Number(c.verba_prevista||0); });
+  var semCamp=(deals||[]).filter(function(d){ return !d.campanha_id; }).length;
+  var k=function(l,n,s){ return '<div style="background:var(--bg2);border-radius:10px;padding:12px 14px"><div style="font-size:11px;color:var(--text2)">'+l+'</div><div style="font-size:20px;font-weight:700;margin-top:2px">'+n+'</div><div style="font-size:11px;color:var(--text3)">'+s+'</div></div>'; };
+  var h='<div class="sechdr" style="margin-bottom:12px"><span class="sectitle">Campanhas de marketing</span><button class="btn btn-p btn-sm" onclick="crmCampForm()">+ Nova campanha</button></div>';
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px">'
+    +k('Campanhas ativas',L.filter(function(c){return c.status==='ativa';}).length,L.length+' cadastrada(s)')
+    +k('Negócios gerados',tot.n,semCamp+' sem campanha')
+    +k('Pipeline em aberto',crmFmt0(tot.vAb),'das campanhas')
+    +k('Fechados',tot.nFe,crmFmt0(tot.vFe))
+    +k('Verba gasta',crmFmt0(tot.gasto),'de '+crmFmt0(tot.prev)+' prevista')
+    +k('Custo por negócio',tot.n?crmFmt0(tot.gasto/tot.n):'—',tot.nFe?'por cliente: '+crmFmt0(tot.gasto/tot.nFe):'sem fechamento ainda')
+    +'</div>';
+  if(!L.length){
+    h+='<div class="empty" style="padding:30px"><p>Nenhuma campanha ainda. Crie a primeira: o VERUS gera o link rastreado para você usar no post ou no anúncio, e os negócios que chegarem por ele ficam marcados com a campanha.</p></div>';
+    return h;
+  }
+  h+='<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12.5px;border-collapse:collapse"><thead><tr style="text-align:left;color:var(--text2);font-size:11px">'
+    +'<th style="padding:6px 8px">Campanha</th><th style="padding:6px 8px">Status</th><th style="padding:6px 8px;text-align:right">Negócios</th><th style="padding:6px 8px;text-align:right">Fechados</th><th style="padding:6px 8px;text-align:right">Conversão</th><th style="padding:6px 8px;text-align:right">Custo/negócio</th><th style="padding:6px 8px;text-align:right">Verba gasta</th><th style="padding:6px 8px;text-align:right">Em aberto</th><th style="padding:6px 8px;text-align:right">Receita fechada</th></tr></thead><tbody>';
+  L.forEach(function(c){
+    var s=crmCampStats(c), st=CRM_CAMP_STATUS[c.status]||CRM_CAMP_STATUS.ativa;
+    h+='<tr style="border-top:1px solid var(--border);cursor:pointer" onclick="crmCampToggle(\''+c.id+'\')">'
+      +'<td style="padding:8px"><b>'+esc(c.nome)+'</b><div style="font-size:11px;color:var(--text3)">'+esc(CRM_CANAIS[c.canal]||c.canal)+' · '+crmPer(c)+'</div></td>'
+      +'<td style="padding:8px"><span style="background:'+st[1]+';color:'+st[2]+';border-radius:6px;padding:2px 8px;font-size:11px">'+st[0]+'</span></td>'
+      +'<td style="padding:8px;text-align:right">'+s.n+'</td>'
+      +'<td style="padding:8px;text-align:right">'+s.nFe+'</td>'
+      +'<td style="padding:8px;text-align:right">'+(s.conv==null?'—':Math.round(s.conv*100)+'%')+'</td>'
+      +'<td style="padding:8px;text-align:right">'+(s.cpl==null?'—':crmFmt0(s.cpl))+'</td>'
+      +'<td style="padding:8px;text-align:right">'+crmFmt0(s.gasto)+'</td>'
+      +'<td style="padding:8px;text-align:right">'+crmFmt0(s.vAb)+'</td>'
+      +'<td style="padding:8px;text-align:right;font-weight:600">'+crmFmt0(s.vFe)+'</td></tr>';
+    if(_crmCampAberta===c.id) h+='<tr><td colspan="9" style="padding:0 8px 12px">'+crmCampDetalhe(c,s)+'</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  return h;
+}
+function crmCampToggle(id){ _crmCampAberta=(_crmCampAberta===id?null:id); render(); }
+function crmCampDetalhe(c,s){
+  var et=etapasPipeline(), max=1;
+  var cont=et.map(function(e){ var n=s.ds.filter(function(d){return d.stage===e;}).length; if(n>max) max=n; return n; });
+  var link=crmCampLink(c);
+  var h='<div style="background:var(--bg2);border-radius:10px;padding:12px 14px;display:grid;grid-template-columns:minmax(220px,1fr) minmax(260px,1.2fr);gap:16px">';
+  h+='<div><div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Funil da campanha</div>';
+  et.forEach(function(e,i){ var w=Math.round(cont[i]/max*100); var cor=e==='Fechado'?'var(--green)':e==='Perdido'?'var(--red)':'var(--blue-text)';
+    h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:12px"><span style="width:90px;color:var(--text2)">'+esc(e)+'</span><div style="flex:1;height:8px;background:var(--bg3);border-radius:4px"><div style="height:100%;width:'+w+'%;background:'+cor+';border-radius:4px"></div></div><span style="width:24px;text-align:right">'+cont[i]+'</span></div>'; });
+  h+='</div><div>';
+  h+='<div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Link rastreado</div>';
+  if(link) h+='<div style="display:flex;gap:6px"><input class="fi" id="crm-camp-link-'+c.id+'" readonly value="'+esc(link)+'" style="font-size:11.5px" onclick="this.select()"><button class="btn btn-sm" onclick="event.stopPropagation();crmCampCopiar(\''+c.id+'\')">Copiar</button></div><div style="font-size:11px;color:var(--text3);margin-top:4px">Use este link no post, anúncio ou e-mail desta campanha.</div>';
+  else h+='<div style="font-size:12px;color:var(--text3)">Informe a URL de destino na campanha para gerar o link.</div>';
+  if(c.objetivo) h+='<div style="font-size:12px;color:var(--text2);margin-top:10px"><b>Objetivo:</b> '+esc(c.objetivo)+'</div>';
+  h+='<div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-sm" onclick="event.stopPropagation();crmCampForm(\''+c.id+'\')">Editar</button><button class="btn btn-sm" onclick="event.stopPropagation();crmCampAbrirPipeline(\''+c.id+'\')">Ver no pipeline</button></div>';
+  h+='</div></div>';
+  return h;
+}
+function crmCampCopiar(id){
+  var el=ge('crm-camp-link-'+id); if(!el) return;
+  var ok=function(){ if(typeof showToast==='function') showToast('Link copiado','success'); };
+  if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(el.value).then(ok).catch(function(){ el.select(); try{document.execCommand('copy');ok();}catch(e){} });
+  else { el.select(); try{document.execCommand('copy');ok();}catch(e){} }
+}
+function crmCampForm(id){
+  var c=id?crmCampanhas.find(function(x){return x.id===id;}):null;
+  var m=(company&&company.modulos)||{};
+  var v=function(k,d){ return esc(c&&c[k]!=null?c[k]:(d||'')); };
+  var opt=function(map,sel){ return Object.keys(map).map(function(k){ var lb=Array.isArray(map[k])?map[k][0]:map[k]; return '<option value="'+k+'"'+(k===sel?' selected':'')+'>'+lb+'</option>'; }).join(''); };
+  var inner='<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    +'<div class="fg" style="grid-column:1/-1"><label class="fl">Nome da campanha *</label><input class="fi" id="cc-nome" value="'+v('nome')+'" placeholder="Ex.: LinkedIn — diagnóstico de armazém"></div>'
+    +'<div class="fg"><label class="fl">Canal</label><select class="fi" id="cc-canal">'+opt(CRM_CANAIS,c?c.canal:'linkedin')+'</select></div>'
+    +'<div class="fg"><label class="fl">Status</label><select class="fi" id="cc-status">'+opt(CRM_CAMP_STATUS,c?c.status:'ativa')+'</select></div>'
+    +'<div class="fg"><label class="fl">Início</label><input class="fi" type="date" id="cc-ini" value="'+v('inicio',hojeLocalISO())+'"></div>'
+    +'<div class="fg"><label class="fl">Fim</label><input class="fi" type="date" id="cc-fim" value="'+v('fim')+'"></div>'
+    +'<div class="fg"><label class="fl">Verba prevista (R$)</label><input class="fi" type="number" step="0.01" min="0" id="cc-prev" value="'+v('verba_prevista','0')+'"></div>'
+    +'<div class="fg"><label class="fl">Verba gasta até agora (R$)</label><input class="fi" type="number" step="0.01" min="0" id="cc-gasto" value="'+v('verba_gasta','0')+'"></div>'
+    +'<div class="fg" style="grid-column:1/-1"><label class="fl">URL de destino</label><input class="fi" id="cc-url" value="'+v('url_destino',m.site_url||'')+'" placeholder="https://"></div>'
+    +'<div class="fg" style="grid-column:1/-1"><label class="fl">Objetivo</label><input class="fi" id="cc-obj" value="'+v('objetivo')+'" placeholder="O que esta campanha precisa entregar"></div>'
+    +'</div>';
+  portModal(c?'Editar campanha':'Nova campanha',inner,"crmCampSalvar('"+(id||'')+"')",{width:'560px'});
+}
+async function crmCampSalvar(id){
+  var err=function(t){ var e=ge('port-modal-err'); if(e){ e.textContent=t; e.style.display=''; } };
+  var nome=(ge('cc-nome').value||'').trim(); if(!nome) return err('Informe o nome da campanha.');
+  var cid=company&&company.id; if(!cid) return err('Selecione uma empresa.');
+  var obj={nome:nome,canal:ge('cc-canal').value,status:ge('cc-status').value,inicio:ge('cc-ini').value||null,fim:ge('cc-fim').value||null,
+    verba_prevista:Number(ge('cc-prev').value)||0,verba_gasta:Number(ge('cc-gasto').value)||0,url_destino:(ge('cc-url').value||'').trim()||null,objetivo:(ge('cc-obj').value||'').trim()||null,updated_at:new Date().toISOString()};
+  if(obj.inicio&&obj.fim&&obj.fim<obj.inicio) return err('O fim não pode ser antes do início.');
+  var b=ge('port-modal-save'); if(b) b.disabled=true;
+  try{
+    if(id){
+      await dbUpdate('crm_campanhas',id,obj);
+      crmCampanhas=crmCampanhas.map(function(x){ return x.id===id?Object.assign({},x,obj):x; });
+    } else {
+      var base=crmCampSlug(nome), slug=base, i=2;
+      while(crmCampanhas.some(function(x){return x.slug===slug;})) slug=base+'-'+(i++);
+      obj.slug=slug; obj.company_id=cid; obj.owner_id=cu.id;
+      var novo=await dbInsert('crm_campanhas',obj);
+      if(!novo) throw new Error('não gravou');
+      crmCampanhas.unshift(novo); _crmCampAberta=novo.id;
+    }
+    portClose(); render();
+  }catch(e){ if(b) b.disabled=false; err('Não foi possível salvar: '+(e&&e.message||e)); }
+}
 const SBM={Cliente:'bdg bg',Lead:'bdg bb',Prospecto:'bdg ba',Inativo:'bdg bgr'};
 const AVC=['av0','av1','av2','av3','av4'];
 const ROLES={admin:'Admin',controladoria:'Controladoria (resultado)',adm:'ADM / Financeiro',gestor:'Gestor (equipe)',rh:'RH',compras:'Compras',qualidade:'Qualidade',vendedor:'Vendedor',portaria:'Portaria',customer_service:'Customer Service',operacao:'Operação',ecommerce:'E-commerce (checkout/embarque)',separador:'Separador (coletor)',conferente:'Conferente (coletor)',inventariante:'Inventariante (coletor)'};
@@ -1360,6 +1528,7 @@ const TELAS=[
   {id:'crm-dashboard',         label:'CRM · Dashboard',                         modulo:'CRM'},
   {id:'contatos',              label:'CRM · Contatos',                          modulo:'CRM'},
   {id:'pipeline',              label:'CRM · Pipeline',                          modulo:'CRM'},
+  {id:'campanhas',             label:'CRM · Campanhas',                         modulo:'CRM'},
   {id:'tarefas',               label:'CRM · Tarefas',                           modulo:'CRM'},
   {id:'performance',           label:'CRM · Performance',                       modulo:'CRM'},
   {id:'representantes',        label:'CRM · Representantes',                    modulo:'CRM'},
@@ -1522,7 +1691,7 @@ const ROLE_PRESETS={
   supervisor_operacoes:['wms-visao','wms-estoque','wms-enderecamento','wms-inventario','wms-clientes','wms-prismas','wms-produtos','wms-pedidos','wms-importar-pedidos','wms-separacao','wms-conferencia','wms-romaneio','wms-expedicao','wms-armazem','wms-operadores','wms-patio','wms-entradas','wms-romaneios-entrada','wms-aprovacoes','wms-tracking','wms-relatorios','ecom-torre','ecom-pedidos','ecom-produtos','ecom-checkout','ecom-checkout-super','ecom-romaneio','ecom-relatorios','rh-avaliacoes','rh-performance','rh-experiencia'],
   // v1.0.1332: Liderança de operações — trabalha no coletor (todas as funções) e trata as travas em Aprovações
   lider_operacoes:['wms-aprovacoes','wms-conferencia','wms-separacao','ecom-checkout-super'],
-  vendedor:['crm-dashboard','contatos','pipeline','tarefas','performance','propostas','aprovar-propostas','tarifario-padrao','representantes','renovacoes'],
+  vendedor:['crm-dashboard','contatos','pipeline','campanhas','tarefas','performance','propostas','aprovar-propostas','tarifario-padrao','representantes','renovacoes'],
   gestor:['financeiro-dashboard','faturamento','fat-programacao','fat-capas-digitar','fat-armazenagem','tabelas-tarifarias','contas-receber','contas-pagar','fin-relatorios','clientes','fornecedores','rh-avaliacoes','rh-performance','manut-preventivas','manut-apontamentos','manut-chamados','manut-abrir-chamado'], // legado
 };
 
@@ -1902,7 +2071,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1550';
+const APP_VERSION='v1.0.1551';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -2549,7 +2718,7 @@ async function loadPermissoes(){
     wms:['wms-integracoes','fat-capas','wms-visao','wms-estoque','wms-enderecamento','wms-inventario','wms-clientes','wms-prismas','wms-produtos','wms-pedidos','wms-importar-pedidos','wms-separacao','wms-conferencia','wms-romaneio','wms-expedicao','wms-armazem','wms-operadores','wms-patio','wms-entradas','wms-romaneios-entrada','wms-aprovacoes','wms-tracking','wms-toolbox','wms-estudo-zoneamento','wms-regras-arm','wms-picking-fixo','wms-grupos-prod','wms-seq-rota','wms-fiscal'],
     orcamento:['orc-dashboard','orc-receitas','orc-despesas'],
     rh:['rh-solicitacoes','rh-pessoas','rh-funcoes','rh-horarios','rh-ferias','rh-experiencia','rh-avaliacoes','rh-performance','rh-organograma','rh-pendencias','rh-relatorios'],
-    crm:['crm-dashboard','contatos','pipeline','tarefas','performance','propostas','aprovar-propostas','tarifario-padrao','representantes','dre-projetos','perf-clientes','renovacoes'],
+    crm:['crm-dashboard','contatos','pipeline','campanhas','tarefas','performance','propostas','aprovar-propostas','tarifario-padrao','representantes','dre-projetos','perf-clientes','renovacoes'],
     qualidade:['qual-documentos'],
     compras:['compras-solicitacoes','compras-cotacoes','compras-aprovacoes','compras-pedidos'],
     portaria:['portaria-painel','portaria-entradas','portaria-autorizacoes','portaria-liberacoes','portaria-janelas','portaria-totem'],
@@ -7830,7 +7999,7 @@ async function doIdleLogout(){
 // ── MODULE MENU ──
 const MODULE_MAP={
   clientes:'cadastros', fornecedores:'cadastros',
-  'crm-dashboard':'crm', contatos:'crm', pipeline:'crm', tarefas:'crm', performance:'crm', representantes:'crm', propostas:'crm', 'aprovar-propostas':'crm', 'tarifario-padrao':'crm', renovacoes:'crm',
+  'crm-dashboard':'crm', contatos:'crm', pipeline:'crm', campanhas:'crm', tarefas:'crm', performance:'crm', representantes:'crm', propostas:'crm', 'aprovar-propostas':'crm', 'tarifario-padrao':'crm', renovacoes:'crm',
   'tarefas-gestao':'gestao', atas:'gestao', 'plano-acao':'gestao',
   'tms-painel':'tms', 'tms-cadastros':'tms', 'rh-solicitacoes':'rh', 'rh-pessoas':'rh', 'rh-funcoes':'rh', 'rh-horarios':'rh', 'rh-ferias':'rh', 'rh-avaliacoes':'rh', 'rh-performance':'rh', 'rh-organograma':'rh','rh-pendencias':'rh',
   faturamento:'financeiro', 'fat-programacao':'financeiro', 'fat-capas-digitar':'financeiro', 'fat-armazenagem':'financeiro', 'fat-relatorios':'controladoria',
@@ -7976,7 +8145,7 @@ function pg(p){
     'tabelas-tarifarias':'Financeiro · Tabelas Tarifárias',
     admin:'Administração',
     'crm-dashboard':'CRM · Visão Geral',
-    contatos:'CRM · Contatos', pipeline:'CRM · Pipeline', tarefas:'CRM · Tarefas', performance:'CRM · Performance', representantes:'CRM · Representantes', propostas:'CRM · Propostas', 'aprovar-propostas':'CRM · Aprovar Propostas', 'tarifario-padrao':'CRM · Tarifário Padrão', renovacoes:'CRM · Renovações',
+    contatos:'CRM · Contatos', pipeline:'CRM · Pipeline', campanhas:'CRM · Campanhas', tarefas:'CRM · Tarefas', performance:'CRM · Performance', representantes:'CRM · Representantes', propostas:'CRM · Propostas', 'aprovar-propostas':'CRM · Aprovar Propostas', 'tarifario-padrao':'CRM · Tarifário Padrão', renovacoes:'CRM · Renovações',
     admin:'Administração',
     'admin-assistente':'Admin · Assistente conversacional (demo)',
     'admin-hermes':'Hermes · Mapa de perguntas',
@@ -7989,8 +8158,9 @@ function pg(p){
   const da=ge('dadd');const fab=ge('fab');
   const noAdd=['admin','dashboard','crm-dashboard'];
   // dadd só aparece no pipeline (sem botão interno no sechdr)
-  if(da) da.style.display=p==='pipeline'?'':'none';
+  if(da) da.style.display=(p==='pipeline'||p==='campanhas')?'':'none';
   if(da&&p==='pipeline'){da.textContent='+ Novo negócio';da.onclick=()=>openFor();}
+  if(da&&p==='campanhas'){da.textContent='+ Nova campanha';da.onclick=()=>crmCampForm();}
   // FAB oculto nas páginas sem adição
   if(fab) fab.style.display=noAdd.includes(p)?'none':'';
   render();
@@ -8165,6 +8335,7 @@ function render_i(){
   else if(curPage==='renovacoes')c.innerHTML=rRenovacoes();
   else if(curPage==='contatos')c.innerHTML=rContatos();
   else if(curPage==='pipeline')c.innerHTML=rPipeline();
+  else if(curPage==='campanhas')c.innerHTML=rCampanhas();
   else if(curPage==='tarefas')c.innerHTML=rTarefas();
   else if(curPage==='usr-equipe')c.innerHTML=rUsrEquipe();   // v1.0.1441
   else if(curPage==='admin')c.innerHTML=rAdmin();
@@ -17814,8 +17985,8 @@ function rHome(){
   h+='<div class="hm-2"><div>';
   if(podeCRM){
     var pipe=0,nPipe=0,fech=0,nFech=0, porEst={};
-    (deals||[]).forEach(function(d){ var v=+d.valor||0; var st=d.stage||''; porEst[st]=(porEst[st]||0)+v;
-      if(st==='Prospecção'||st==='Negociação'){ pipe+=v; nPipe++; }
+    (deals||[]).forEach(function(d){ var v=+(d.value!=null?d.value:d.valor)||0; var st=d.stage||''; porEst[st]=(porEst[st]||0)+v;
+      if(st&&st!=='Fechado'&&st!=='Perdido'){ pipe+=v; nPipe++; }
       if(st==='Fechado'){ fech+=v; nFech++; } });   // v1.0.1260: comercial é o acumulado, sem filtro de mês
     var emProp=(propostas||[]).filter(function(p){ return ['rascunho','aprovada','recusada','cancelada','vencida','excluida'].indexOf(p.status||'')<0; });
     var cliMap={}; (clientes||[]).forEach(function(c){ cliMap[c.id]=c; });
@@ -17824,11 +17995,11 @@ function rHome(){
       .map(function(t){ return {t:t,v:hmData(t.vigencia_fim)}; }).filter(function(x){ var d=x.v?(x.v-hoje)/864e5:null; return d!=null&&d<=90&&d>=-30; })
       .sort(function(a,b){ return a.v-b.v; }).slice(0,8);
     h+='<section class="hm-g"><h2 class="hm-sec">Vendas<span>pipeline e propostas</span></h2><div class="hm-card"><div class="hm-3" style="margin-bottom:6px">'
-      +'<div class="hm-k"><div class="l">Pipeline total</div><div class="n">'+hmMil(pipe)+'</div><div class="s">'+nPipe+' oportunidade(s) em prospecção e negociação</div></div>'
+      +'<div class="hm-k"><div class="l">Pipeline total</div><div class="n">'+hmMil(pipe)+'</div><div class="s">'+nPipe+' oportunidade(s) em aberto</div></div>'
       +'<div class="hm-k"><div class="l">Em proposta</div><div class="n">'+emProp.length+'</div><div class="s">proposta(s) em andamento</div></div>'
       +'<div class="hm-k"><div class="l">Fechadas</div><div class="n">'+hmMil(fech)+'</div><div class="s">'+nFech+' negócio(s) · acumulado</div></div>'
       +'</div><div class="hm-chart sm"><canvas id="hm-c-pipe"></canvas></div></div>';
-    pend.push({id:'hm-c-pipe',cfg:{type:'bar',data:{labels:STAGES,datasets:[{data:STAGES.map(function(k){ return Math.round((porEst[k]||0)/1000); }),backgroundColor:['var(--bar2)','var(--bar)','var(--green)','var(--red)'],borderRadius:4,barPercentage:.6}]},tooltip:function(c){ return 'R$ '+hmNum(c.parsed.y)+' mil'; }}});
+    pend.push({id:'hm-c-pipe',cfg:{type:'bar',data:{labels:etapasPipeline(),datasets:[{data:etapasPipeline().map(function(k){ return Math.round((porEst[k]||0)/1000); }),backgroundColor:crmCoresEtapas(etapasPipeline()),borderRadius:4,barPercentage:.6}]},tooltip:function(c){ return 'R$ '+hmNum(c.parsed.y)+' mil'; }}});
     h+='<div class="hm-card" style="margin-top:10px;padding-top:12px"><div class="hm-ct">Propostas por vencer<span style="color:var(--text3)"> · vigência das tabelas tarifárias</span></div>';
     if(venc.length){
       h+='<table class="hm-tbl"><thead><tr><th>Cliente</th><th>Tabela</th><th>Vigência até</th><th>Vence</th></tr></thead><tbody>';
@@ -21929,7 +22100,7 @@ function rPerformance(){
   <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:14px">
     <div style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:10px;text-transform:uppercase;letter-spacing:.5px">Negócios por estágio</div>
     <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
-      ${(STAGES||['Prospecção','Negociação','Fechado','Perdido']).map(s=>{
+      ${etapasPipeline().map(s=>{
         const cnt=deals.filter(d=>d.owner_id===v.id&&d.stage===s).length;
         const val=deals.filter(d=>d.owner_id===v.id&&d.stage===s).reduce((sum,d)=>sum+Number(d.value||0),0);
         const color=s==='Fechado'?'var(--green)':s==='Perdido'?'var(--red-text)':'var(--blue-text)';
@@ -22006,8 +22177,9 @@ function renderPipelineBoard(){
   const role=profile?.role||'vendedor';
   const stageStyle={'Fechado':'background:#e8f7f2;','Perdido':'background:#fdeaea;'};
   const hdrStyle={'Fechado':'color:#0a5c43;','Perdido':'color:#8a1a1a;'};
-  const filtered=pipelineFilter==='todos'?deals:deals.filter(d=>d.owner_id===pipelineFilter);
-  return STAGES.map(s=>{
+  const filtered=(pipelineFilter==='todos'?deals:deals.filter(d=>d.owner_id===pipelineFilter))
+    .filter(d=>pipelineCampanha==='todas'||(pipelineCampanha==='sem'?!d.campanha_id:d.campanha_id===pipelineCampanha));
+  return etapasPipeline().map(s=>{
     const cards=filtered.filter(d=>d.stage===s);
     const stStyle=stageStyle[s]||'';
     const hStyle=hdrStyle[s]||'';
@@ -22022,6 +22194,7 @@ function renderPipelineBoard(){
           <div class="dname">${d.name}</div>
           <div class="dcontact" style="color:var(--text2)">${d.empresa?`<strong>${d.empresa}</strong> · `:''}${d.contact_name||''}</div>
           <div class="dval">${fmtV(d.value||0)}</div>
+          ${d.campanha_id?crmCampTag(d.campanha_id):''}
           ${role!=='vendedor'?`<div class="downer">${ownerName(d.owner_id)}</div>`:''}
           ${alertaProposta?`<div style="font-size:10px;color:var(--amber-text);margin-top:4px">⚠ Sem proposta</div>`:''}
         </div>`;
@@ -22034,6 +22207,8 @@ function renderPipelineBoard(){
 function rPipeline(){
   const role=profile?.role||'vendedor';
   pipelineFilter='todos';
+  pipelineCampanha=_crmPipeCampPendente||'todas'; _crmPipeCampPendente=null;
+  crmCampGarantir();
 
   // Monta opções do filtro — só para admin e gestor
   let filterBar='';
@@ -22052,7 +22227,7 @@ function rPipeline(){
     </div>`;
   }
 
-  return`${filterBar}<div class="pscroll"><div class="pipeline" id="pipeline-board">${renderPipelineBoard()}</div></div>`;
+  return`${filterBar}${crmCampFiltroBar()}<div class="pscroll"><div class="pipeline" id="pipeline-board">${renderPipelineBoard()}</div></div>`;
 }
 
 function fmtDate(d){
@@ -32565,7 +32740,8 @@ function openModal(mode,id=null){
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button class="btn btn-sm" type="button" onclick="dealNovoContatoToggle(false)">Cancelar</button><button class="btn btn-p btn-sm" type="button" id="fnc-btn" onclick="dealNovoContatoSalvar()">Criar e usar neste negócio</button></div>
         </div>
         <div class="fg"><label class="fl">Valor (R$)</label><input class="fi" id="fdv" type="number" value="${d?d.value:''}" placeholder="0"></div>
-        <div class="fg"><label class="fl">Estágio</label><select class="fi" id="fds">${STAGES.map(s=>`<option ${d&&d.stage===s?'selected':''}>${s}</option>`).join('')}</select></div>
+        <div class="fg"><label class="fl">Estágio</label><select class="fi" id="fds">${(function(){var L=etapasPipeline().slice();if(d&&d.stage&&L.indexOf(d.stage)<0)L.push(d.stage);return L;})().map(s=>`<option ${d&&d.stage===s?'selected':''}>${s}</option>`).join('')}</select></div>
+        ${crmCampSelectHtml(d?d.campanha_id:null)}
         ${ownerField}
       </div>
       <div id="deal-tab-docs-content" style="display:none">
@@ -33825,6 +34001,7 @@ async function saveModal(){
       const newOwnerId=dOwnerEl?dOwnerEl.value:cu.id;
       const novaEmpresa=ge('fdemp')?.value||null;
       const obj={owner_id:newOwnerId,company_id:cid,name,contact_name:ge('fdc').value,empresa:novaEmpresa,value:Number(ge('fdv').value)||0,stage:ge('fds').value};
+      if(ge('fdcamp')){ obj.campanha_id=ge('fdcamp').value||null; if(obj.campanha_id&&!mid) obj.origem='campanha'; }
 
       if(mid){
         // Verifica se houve mudança de responsável
