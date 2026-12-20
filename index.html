@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1546 | Gerado: 2026-12-18 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1547 | Gerado: 2026-12-20 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -1902,7 +1902,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1546';
+const APP_VERSION='v1.0.1547';
 // ── Sidebar dinamica (rail) · v863 ──
 function sbToggleMini(){var a=document.getElementById('app');if(!a)return;a.classList.toggle('sbmini');a.classList.remove('sbhov');try{localStorage.setItem('verus_sbmini',a.classList.contains('sbmini')?'1':'0');}catch(e){}}
 (function(){
@@ -2451,6 +2451,7 @@ async function finishEnterApp(user){
   if(navAdmin){
     navAdmin.style.cssText=role==='admin'?'display:block!important':'display:none!important';
   }
+  try{ aplicarModulosEmpresa(); }catch(_me){ console.warn('modulos empresa:',_me); }   // v1.0.1547
 
   // App entra montado por tras da splash — o usuario so o ve quando estiver pronto.
   ge('app').classList.add('on');
@@ -8037,6 +8038,7 @@ function render(){ return wmsIdxEscopo(render_i); }
 function render_i(){
   const c=ge('content');if(!c)return;
   try{ if(typeof tmsNavSync==='function') tmsNavSync(); }catch(_tn){}   // v1.0.1520
+  try{ if(typeof aplicarModulosEmpresa==='function') aplicarModulosEmpresa(); }catch(_me){}   // v1.0.1547
   var _mg=modDaPagina(curPage);   // v1.0.1255: boot em dois tempos
   if(_mg&&_modGating&&!_modPronto[_mg]&&company&&company.id){ modGarantir(_mg); c.innerHTML=modPlaceholder(_mg); return; }
   if(typeof helpdeskFabSync==='function')helpdeskFabSync();
@@ -16367,6 +16369,31 @@ var TMS_EXEC={frota:'Frota própria',agregado:'Agregado / TAC',transportadora:'T
 var TMS_TIPOS_VEIC=['VUC','3/4','Toco','Truck','Carreta','Bitrem','Rodotrem','Utilitário'];
 
 function tmsLigado(){ return !!(company&&company.modulos&&company.modulos.tms); }
+// v1.0.1547: módulos por empresa. companies.modulos.ativos = lista de módulos do menu (ex.: ["crm","financeiro","cadastros"]);
+// companies.modulos.ocultar = telas a esconder dentro deles (ex.: ["fat-armazenagem"]). Empresa sem "ativos": nada muda.
+// Vale também para o admin. Início e o módulo Admin (empresas, usuários, perfis) ficam sempre, para quem já os vê.
+var MOD_EMPRESA_SEMPRE=['dashboard','admin-sub'];
+function modulosEmpresaAtivos(){ var m=company&&company.modulos; return (m&&Array.isArray(m.ativos))?m.ativos:null; }
+function modChaveDoBloco(box){
+  var h=box.querySelector('.nav-module-header'); if(!h||!h.id) return '';
+  return h.id.replace(/^mod-/,'').replace(/^nav-/,'');
+}
+function aplicarModulosEmpresa(){
+  var ativos=modulosEmpresaAtivos(); if(!ativos) return false;
+  document.querySelectorAll('#sidenav .nav-module').forEach(function(box){
+    var k=modChaveDoBloco(box); if(!k||MOD_EMPRESA_SEMPRE.indexOf(k)>=0) return;
+    if(ativos.indexOf(k)<0) box.style.setProperty('display','none','important');
+  });
+  ((company.modulos&&company.modulos.ocultar)||[]).forEach(function(t){ var e=ge('nav-'+t); if(e) e.style.setProperty('display','none','important'); });
+  return true;
+}
+function paginaOcultaNaEmpresa(p){
+  var ativos=modulosEmpresaAtivos(); if(!ativos||!p||p==='dashboard') return false;
+  if(((company.modulos&&company.modulos.ocultar)||[]).indexOf(p)>=0) return true;
+  var mm=(typeof MODULE_MAP!=='undefined'&&MODULE_MAP[p])||'';
+  if(!mm&&/^(wms|ecom|coletor|portaria|tms)/.test(p)) mm=p.replace(/-.*$/,'').replace('coletor','wms');
+  return !!(mm&&MOD_EMPRESA_SEMPRE.indexOf(mm)<0&&ativos.indexOf(mm)<0);
+}
 function tmsNavSync(){
   var m=ge('mod-tms'); if(!m) return; var box=m.closest('.nav-module'); if(!box) return;
   var role=(profile&&profile.role)||'', ok=tmsLigado()&&(role==='admin'||(typeof canDo==='function'&&(canDo('tms-painel','pode_ver')||canDo('tms-cadastros','pode_ver'))));
@@ -34031,8 +34058,15 @@ async function selecionarEmpresaModal(id){
   _ecomLoaded=false; ecomLojistaId=null;
   dfcBlocos=[]; dfcContas=[];
   dreConfig=null; dreLocalSec={}; ctrlView='hub'; rentServClass=null; rentSplitArm=null;
+  // v1.0.1547: refaz o menu da empresa escolhida (antes a troca recarregava os dados, mas não o menu)
+  try{
+    await loadPermissoes();
+    var _na=ge('nav-admin-module'); if(_na) _na.style.cssText=(profile&&profile.role==='admin')?'display:block!important':'display:none!important';
+    aplicarModulosEmpresa();
+  }catch(_mp){ console.warn('menu da empresa:',_mp); }
   // Recarrega dados
   await loadData();
+  if(paginaOcultaNaEmpresa(curPage)){ curPage='dashboard'; try{ safeSession.setItem('crm_page','dashboard'); }catch(_e){} }
   render();
 }
 
