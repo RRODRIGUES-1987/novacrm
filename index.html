@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1557 | Gerado: 2026-12-22 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1558 | Gerado: 2026-12-22 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2073,7 +2073,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1557';
+const APP_VERSION='v1.0.1558';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -72520,6 +72520,24 @@ function ecomEmbRender(){
   var _bs=ge('ecom-emb-semconf');
   if(_bs) _bs.style.display=falt.length?'inline-flex':'none';
 }
+// v1.0.1558: pedido CANCELADO na doca (PE, 22/12): o fechamento do romaneio gravava "carregado" por cima do "cancelado" e o volume seguia viagem.
+// Lê a situação AGORA no banco (a lista da tela pode ser antiga). Falha de leitura interrompe o fechamento.
+async function ecomRomSitBanco(filtro){
+  var r=await sbFetch('GET','/rest/v1/ecom_pedidos?'+filtro+'&select=id,status&limit=1000',null,tok);
+  if(!r.ok||!Array.isArray(r.data)) throw new Error('Não foi possível conferir os pedidos cancelados. Verifique a conexão e tente de novo.');
+  return r.data;
+}
+// Devolve os pedidos que podem embarcar, ou false se o usuário desistir. Cancelado sai do romaneio e continua cancelado.
+async function ecomRomSemCancelados(romId,peds){
+  var canc={}; (await ecomRomSitBanco('romaneio_id=eq.'+romId+'&status=eq.cancelado')).forEach(function(x){ canc[x.id]=1; });
+  var fora=peds.filter(function(p){ return canc[p.id]; }); if(!fora.length) return peds;
+  var lista=fora.map(function(p){ return 'E-'+String(p.numero_interno||0).padStart(6,'0')+' ('+ecomEsc(p.numero_pedido||'')+')'; }).join('<br>');
+  if(!(await vConfirmar('Pedido cancelado na carga','<b>Retire do carregamento</b> '+fora.length+' volume(s) de pedido cancelado:<br>'+lista+'<br><br>Só continue depois de separar as caixas. Elas saem do romaneio e o pedido continua cancelado.','Já retirei'))) return false;
+  for(var i=0;i<fora.length;i++){ await dbUpdate('ecom_pedidos',fora[i].id,{romaneio_id:null}); fora[i].romaneio_id=null; fora[i].status='cancelado';
+    try{ await dbInsert('ecom_bips',{company_id:ecomCid(),pedido_id:fora[i].id,etapa:'cancelado_retirado',codigo_lido:'RETIRADO DO ROMANEIO (CANCELADO)',operador:ecomOper()}); }catch(_b){} }
+  await ecomRomRecontar(romId);
+  return peds.filter(function(p){ return !canc[p.id]; });
+}
 async function ecomEmbBip(code){
   if(!ecomEmb)return;
   code=String(code||'').trim(); if(!code){ ecomEmbFocus(); return; }
@@ -72582,6 +72600,12 @@ async function ecomEmbBip(code){
   }
   if(ecomEhFull(ped)){ var _fm2=ecomFullMeta(ped), _st2=(ecomEmb.fullCx||{})[ped.id]||{}; ecomBeep(); ecomEmb.cor='dup'; ecomEmb.msg='FULL: BIPE O QR DA CAIXA \u2014 "Bipagem do Motorista/CD" (SPXBR\u2026), n\u00e3o o da ASN'; ecomEmb.det=lbl+' \u00b7 '+Object.keys(_st2).length+' de '+(_fm2.caixas_total||'?')+' caixas bipadas'; ecomEmbRender(); ecomEmbFocus(); return; }
   if(ecomEmb.ok[ped.id]){ ecomEmb.cor='dup'; ecomEmb.msg='JA BIPADO'; ecomEmb.det=lbl; ecomEmbRender(); ecomEmbFocus(); return; }
+  // cancelado depois de entrar no romaneio: não embarca (lê a situação de agora no banco)
+  var _sitE=ped.status; try{ var _se=await ecomRomSitBanco('id=eq.'+ped.id); if(_se[0]) _sitE=_se[0].status; }catch(_s){}
+  if(_sitE==='cancelado'){
+    ped.status='cancelado'; ecomBeep(); ecomEmb.cor='erro'; ecomEmb.msg='RETIRAR \u2014 PEDIDO CANCELADO';
+    ecomEmb.det=lbl; ecomEmbRender(); ecomEmbFocus(); return;
+  }
   // grava PRIMEIRO: o check verde só pode aparecer depois que o registro existe
   try{
     await dbInsert('ecom_embarque_conf',{company_id:ecomCid(),romaneio_id:ecomEmb.romId,pedido_id:ped.id,codigo_lido:code,operador:ecomOper()});
@@ -72646,6 +72670,9 @@ async function ecomEmbSemConfExec(){
   var motivo=(ge('embsc-motivo')||{}).value||'', obs=((ge('embsc-obs')||{}).value||'').trim();
   var errEl=ge('embsc-err');
   if(/Outro/i.test(motivo)&&!obs){ if(errEl){errEl.style.display='block';errEl.textContent='Descreva o motivo na observacao';} return; }
+  try{ var _pc=await ecomRomSemCancelados(ctx.romId,ctx.peds); if(_pc===false) return; ctx.peds=_pc; ctx.semBipe=ctx.semBipe.filter(function(p){return _pc.indexOf(p)>=0;}); }
+  catch(_c){ if(errEl){errEl.style.display='block';errEl.textContent=_c.message||String(_c);} return; }
+  if(!ctx.peds.length){ if(errEl){errEl.style.display='block';errEl.textContent='Nenhum pedido ativo neste romaneio';} return; }
   var _rr=ecomRomaneios.find(function(x){return x.id===ctx.romId;}), _ret=await ecomRetiradaPedir(_rr,ctx.peds); if(_ret===false) return;   // v1.0.1449
   var btn=ge('embsc-ok'); if(btn){btn.disabled=true;btn.textContent='Gravando\u2026';}
   var iso=new Date().toISOString(), sup=_ecomCxAuthUser||'supervisor';
@@ -72722,6 +72749,11 @@ async function ecomEmbParcialExec(){
   var criarNovo=!!(ge('embdest-novo')&&ge('embdest-novo').checked);
   var r=ecomRomaneios.find(function(x){return x.id===ctx.romId;});
   var num='ROM-'+String((r&&r.numero)||0).padStart(4,'0');
+  try{ var _todos=ctx.vao.concat(ctx.ficam), _pc=await ecomRomSemCancelados(ctx.romId,_todos);
+    if(_pc===false){ if(btn){btn.disabled=false;btn.textContent='Confirmar';} return; }
+    ctx.vao=ctx.vao.filter(function(p){return _pc.indexOf(p)>=0;}); ctx.ficam=ctx.ficam.filter(function(p){return _pc.indexOf(p)>=0;});
+    if(!ctx.vao.length) throw new Error('Nenhum pedido ativo bipado neste romaneio');
+  }catch(_c){ if(btn){btn.disabled=false;btn.textContent='Tentar de novo';} if(errEl){errEl.style.display='block';errEl.textContent=_c.message||String(_c);} return; }
   var _ret=await ecomRetiradaPedir(r,ctx.vao||[]); if(_ret===false){ if(btn){btn.disabled=false;btn.textContent='Confirmar';} return; }   // v1.0.1449
   var iso=new Date().toISOString(), sup=_ecomCxAuthUser||'supervisor';
   try{
@@ -72755,7 +72787,7 @@ async function ecomEmbParcialExec(){
       for(var q=0;q<ctx.ficam.length;q++){ var _n=await ecomRomAuto(ctx.ficam[q]); if(_n) _novos[_n]=1; }
       novoNum=Object.keys(_novos).join(', ')||null; criarNovo=false;
     }
-    if(criarNovo){
+    if(criarNovo&&ctx.ficam.length){
       var maxN=(ecomRomaneios||[]).reduce(function(m,x){return (x.numero||0)>m?(x.numero||0):m;},0);
       var nr=await dbInsert('ecom_romaneios',{company_id:ecomCid(),lojista_id:ctx.ficam[0].lojista_id||null,
              numero:maxN+1,status:'aberto',data_coleta:iso.slice(0,10)});
@@ -72782,6 +72814,9 @@ async function ecomRomConfirmar(romId){
   var r=ecomRomaneios.find(function(x){return x.id===romId;}); if(!r)return;
   try{ var _nj=await ecomRomJuntarAuto(romId); if(_nj){ showToast(_nj+' pedido(s) de outro romaneio aberto entraram nesta coleta: bipe as caixas deles','amber'); var _c=ge('ecom-rom-cont'); if(_c) _c.innerHTML=ecomRomConteudo(romId); } }catch(_j){}   // v1.0.1450
   var peds=ecomPedidosDoLojista().filter(function(p){return p.romaneio_id===romId;});
+  try{ peds=await ecomRomSemCancelados(romId,peds); }catch(_c){ showToast(_c.message||String(_c),'red'); return; }
+  if(peds===false) return;
+  if(!peds.length){ showToast('Nenhum pedido ativo neste romaneio','amber'); return; }
   if(ecomEmb && ecomEmb.romId===romId){
     var falta=peds.filter(function(p){ return !ecomEmb.ok[p.id]; });
     if(falta.length){
