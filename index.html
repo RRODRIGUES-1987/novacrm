@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1559 | Gerado: 2026-12-23 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1560 | Gerado: 2026-12-23 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1559';
+const APP_VERSION='v1.0.1560';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -71847,6 +71847,19 @@ function ecomCxFullMlCaixaAberta(){
   try{ var pid=ecomCx&&ecomCx.fila&&ecomCx.fila.length?ecomCxCurrentPid():null; var p=pid&&(ecomPedidos||[]).find(function(x){return x.id===pid;});
        if(!p||!ecomEhFull(p)) return false; var m=ecomFullMeta(p); return !!(m.ml&&m.cx_pend); }catch(e){ return false; }
 }
+// v1.0.1560 (CH-0190): só retoma o fechamento se o BANCO confirmar que o pedido segue "conferindo" e completo;
+// se mudou (outra bancada fechou, conferência estornada), atualiza a tela e não fecha nada
+async function ecomCxRetomaOk(p,its){
+  try{
+    var rp=(await dbSelect('ecom_pedidos','id=eq.'+p.id+'&select=id,status'))||[];
+    var ri=(await dbSelect('ecom_pedido_itens','pedido_id=eq.'+p.id+'&select=id,qtd,qtd_conferida'))||[];
+    if(!rp.length||!ri.length) return false;
+    p.status=rp[0].status;
+    var m={}; ri.forEach(function(r){ m[r.id]=r; });
+    (its||[]).forEach(function(i){ if(m[i.id]) i.qtd_conferida=m[i.id].qtd_conferida; });
+    return p.status==='conferindo' && ri.length===(its||[]).length && ri.every(function(r){ return ecomN(r.qtd_conferida)>=ecomN(r.qtd); });
+  }catch(e){ return false; }
+}
 var _ecomCxQ=[], _ecomCxMl={code:'',ts:0};
 async function ecomCxBip(code){
   var _mlCx=ecomCxFullMlCaixaAberta();
@@ -71875,13 +71888,22 @@ async function ecomCxBip(code){
   var its=ecomItensDo(pid);
   var _ps=String(prod.sku||'').toLowerCase();
   var it=its.find(function(i){ if(ecomN(i.qtd_conferida)>=ecomN(i.qtd))return false; var isk=String(i.sku||'').toLowerCase(); var ide=String(i.descricao||'').toLowerCase(); return isk===_ps || ide===_ps || ide.indexOf(_ps+' ')===0; });
-  if(!it){ ecomBeep(); ecomCxFlash('Produto nao esperado neste pedido: '+(prod.sku||code),'red'); ecomCxRender(); return; }
+  // v1.0.1560 (CH-0190): pedido com tudo conferido que ficou em "conferindo" (tela atualizada ou fechada antes do fechamento):
+  // o bipe de um produto do pedido retoma o fechamento (contagem + conferido + etiqueta), sem contar unidade a mais
+  var _retoma=false;
+  if(!it){
+    var _doPed=its.some(function(i){ var isk=String(i.sku||'').toLowerCase(); var ide=String(i.descricao||'').toLowerCase(); return isk===_ps || ide===_ps || ide.indexOf(_ps+' ')===0; });
+    if(_doPed && _pf && _pf.status==='conferindo' && its.every(function(i){ return ecomN(i.qtd_conferida)>=ecomN(i.qtd); })) _retoma=await ecomCxRetomaOk(_pf,its);
+    if(!_retoma){ ecomBeep(); ecomCxFlash('Produto nao esperado neste pedido: '+(prod.sku||code),'red'); ecomCxRender(); return; }
+  }
   try{
+    var p=ecomPedidos.find(function(x){return x.id===pid;});
+    if(!_retoma){
     var nova=ecomN(it.qtd_conferida)+1;
     await dbUpdate('ecom_pedido_itens',it.id,{qtd_conferida:nova}); it.qtd_conferida=nova;
-    var p=ecomPedidos.find(function(x){return x.id===pid;});
     if(p.status==='separado'||p.status==='separando'){ await dbUpdate('ecom_pedidos',pid,{status:'conferindo'}); p.status='conferindo'; }
     await dbInsert('ecom_bips',{company_id:ecomCid(),pedido_id:pid,pedido_item_id:it.id,etapa:'conferencia',codigo_lido:code,operador:ecomOper()});
+    } else { try{ await dbInsert('ecom_bips',{company_id:ecomCid(),pedido_id:pid,etapa:'fechamento_retomado',codigo_lido:code,operador:ecomOper()}); }catch(_fr){} }
     var completo=its.every(function(i){ return ecomN(i.qtd_conferida)>=ecomN(i.qtd); });
     // v1.0.1188: QUEBRA-MOLAS — pedido com mais de uma unidade do mesmo código: contagem às cegas antes de fechar.
     // Errou a contagem → zera a conferência do pedido e pede para retirar tudo da caixa e bipar de novo.
