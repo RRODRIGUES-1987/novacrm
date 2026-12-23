@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1560 | Gerado: 2026-12-23 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1561 | Gerado: 2026-12-23 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1560';
+const APP_VERSION='v1.0.1561';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -41727,6 +41727,7 @@ function wmsSepOndaCapa(listas,f){
 //  etiqueta pronta (pedido com amostra que fecha na bancada entra sem nota). As ondas ficam em wms_ondas e são impressas aqui.
 // ═══════════════════════════════════════════════════════════════════
 var wmsOndasPe=[], _wmsOndasPeEm=0, _wmsOndasPeBusy=false;
+var _wmsOndasPeLib={};   // v1.0.1561 (CH-0192): listas já liberadas em alguma onda dos últimos 60 dias (os cartões continuam só com 3 dias)
 function wmsOndaPePar(cid){ var c=(clientes||[]).find(function(x){return x.id===cid;}), pr=(c&&c.parametros)||{}; if(typeof pr==='string'){ try{ pr=JSON.parse(pr); }catch(_e){ pr={}; } } return pr||{}; }
 function wmsOndaPeCli(cid){ return wmsOndaPePar(cid).onda_pe===true; }
 function wmsOndaPeTemAlgum(){ return (clientes||[]).some(function(c){ return wmsOndaPeCli(c.id); }); }
@@ -41735,6 +41736,9 @@ function wmsOndaPeCarregar(forcar){
   _wmsOndasPeBusy=true;
   dbSelect('wms_ondas','company_id=eq.'+company.id+'&criada_em=gte.'+new Date(Date.now()-3*86400000).toISOString()+'&order=criada_em.desc&limit=60')
     .then(function(r){ wmsOndasPe=Array.isArray(r)?r:[]; _wmsOndasPeEm=Date.now(); })
+    // v1.0.1561 (CH-0192): lista liberada em onda antiga e ainda não separada sumia da tela depois de 3 dias
+    .then(function(){ return dbSelect('wms_ondas','select=id,listas&company_id=eq.'+company.id+'&criada_em=gte.'+new Date(Date.now()-60*86400000).toISOString()+'&order=criada_em.desc&limit=1000'); })
+    .then(function(r){ if(Array.isArray(r)&&r.length){ var m={}; r.forEach(function(o){ (o.listas||[]).forEach(function(id){ m[id]=1; }); }); _wmsOndasPeLib=m; } })
     .catch(function(){ _wmsOndasPeEm=Date.now(); })
     .then(function(){ _wmsOndasPeBusy=false; if(String(typeof curPage!=='undefined'?curPage:'').indexOf('wms')===0&&ge('wms-sep-list')) render(); });
 }
@@ -41743,7 +41747,7 @@ function wmsOndaPeEscondidas(listas){
   if(Date.now()-_wmsOndasPeEm>60000) wmsOndaPeCarregar(false);
   var lib={}; (wmsOndasPe||[]).forEach(function(o){ (o.listas||[]).forEach(function(id){ lib[id]=1; }); });
   var n=0, vis=listas.filter(function(l){
-    if(l.status!=='gerada'||lib[l.id]||!wmsOndaPeCli(l.cliente_id)) return true;
+    if(l.status!=='gerada'||lib[l.id]||_wmsOndasPeLib[l.id]||!wmsOndaPeCli(l.cliente_id)) return true;
     var desde=wmsOndaPePar(l.cliente_id).onda_pe_desde; if(desde&&String(l.created_at||'')<String(desde)) return true;
     n++; return false; });
   return {visiveis:vis,n:n};
