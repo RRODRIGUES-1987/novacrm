@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1568 | Gerado: 2026-12-29 12:32 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1569 | Gerado: 2026-12-29 12:35 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1568';
+const APP_VERSION='v1.0.1569';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -44485,7 +44485,8 @@ var _colRg={listaId:null,pal:{},cont:{},passo:null,msg:null};
 function coletorSepEhRg(listaId){ return wmsTarefasSeparacao.some(function(t){ return t.lista_id===listaId && (t.pallet_id || t.endereco_origem==='SEM SALDO'); }); }
 function colRgTarefas(listaId){ return wmsTarefasSeparacao.filter(function(t){return t.lista_id===listaId;}).sort(function(a,b){return (a.ordem||0)-(b.ordem||0);}); }
 function colRgAnt(palId){ var cs=Object.values(_colRg.cont).filter(function(c){return c.pallet_id===palId;}); var c=cs[0]; return (c&&c.controles&&(c.controles['RG anterior']||c.controles.rg_anterior))||null; }
-function colRgNome(palId){ var p=_colRg.pal[palId]; var a=colRgAnt(palId); return a?String(a):(p?wmsRgFmt(p.rg):'—'); }
+function colRgNome(palId){ var p=_colRg.pal[palId]; if(p&&p.codigo_externo&&wmsCliParam(p.depositante_id,'pallet_dupla')===true) return String(p.codigo_externo);   // v1.0.1562: o número que está na etiqueta do cliente
+  var a=colRgAnt(palId); return a?String(a):(p?wmsRgFmt(p.rg):'—'); }
 function colRgCands(raw){
   var s=String(raw||'').trim(), d=s.replace(/^P-?/i,'').replace(/[^0-9A-Za-z-]/g,''), out=[s,d];
   if(/^95\d{2}\d{4,}$/.test(d)) out.push(d.slice(4).replace(/^0+/,''));
@@ -44502,11 +44503,33 @@ function colRgAcha(raw){
 }
 async function colRgCarregar(listaId){
   var ids=[...new Set(colRgTarefas(listaId).map(function(t){return t.pallet_id;}).filter(Boolean))];
-  _colRg.pal={}; _colRg.cont={};
+  _colRg.pal={}; _colRg.cont={}; _colRg.par={}; var _dup=dupLista(listaId);
   for(var i=0;i<ids.length;i+=150){ var lote=ids.slice(i,i+150).join(',');
-    ((await dbSelect('wms_pallets','id=in.('+lote+')&select=id,rg,endereco_codigo,codigo_externo,depositante_id').catch(function(){return [];}))||[]).forEach(function(p){_colRg.pal[p.id]=p;});
+    ((await dbSelect('wms_pallets','id=in.('+lote+')&select=id,rg,endereco_codigo,codigo_externo,depositante_id'+(_dup?',dupla_id':'')).catch(function(){return [];}))||[]).forEach(function(p){_colRg.pal[p.id]=p;});
     ((await dbSelect('wms_pallet_conteudo','pallet_id=in.('+lote+')&status=eq.ativo&select=id,pallet_id,sku,qtd_fiscal,controles').catch(function(){return [];}))||[]).forEach(function(c){_colRg.cont[c.id]=c;}); }
+  if(_dup) await dupCarregar(Object.values(_colRg.pal));
 }
+// ═══ v1.0.1562 · DUPLA DE PALLETS (parâmetro pallet_dupla do depositante) ═══
+//  Dois pallets sobrepostos que andam juntos. O controle continua pallet a pallet: cada um tem a sua leitura.
+//  Sai a dupla inteira: endereço → pallet → pallet. Sai só um: o separador desfaz a dupla no próprio endereço
+//  (pallet que leva → pallet que fica → endereço) e o que ficou passa a ser um pallet simples.
+function dupLista(listaId){ var l=(wmsListasSeparacao||[]).find(function(x){return x.id===listaId;}); return !!(l&&wmsCliParam(l.cliente_id,'pallet_dupla')===true); }
+async function dupCarregar(pals){
+  var ds=[...new Set(pals.map(function(p){return p.dupla_id;}).filter(Boolean))];
+  pals.forEach(function(p){ delete _colRg.par[p.id]; });
+  for(var i=0;i<ds.length;i+=100){
+    var ps=await dbSelect('wms_pallets','dupla_id=in.('+ds.slice(i,i+100).join(',')+')&status=not.in.(morto,expedido)&select=id,rg,endereco_codigo,codigo_externo,depositante_id,dupla_id')||[];
+    pals.forEach(function(p){ var o=ps.find(function(x){return p.dupla_id&&x.dupla_id===p.dupla_id&&x.id!==p.id&&x.endereco_codigo===p.endereco_codigo;}); if(o) _colRg.par[p.id]=o; }); }
+}
+function dupPar(palId){ return (_colRg.par||{})[palId]||null; }
+// situação do pallet na lista: null = simples; 'junto' = o par também sai nesta lista; 'desfaz' = o par fica
+function dupModo(listaId,palId){ var o=dupPar(palId); if(!o) return null; return colRgTarefas(listaId).some(function(t){return t.pallet_id===o.id&&!t.houve_falta;})?'junto':'desfaz'; }
+function dupNomePar(o){ return o.codigo_externo?String(o.codigo_externo):wmsRgFmt(o.rg); }
+function dupEh(o,raw){ return colRgCands(raw).some(function(c){ return c===o.id||(o.codigo_externo&&String(o.codigo_externo).replace(/^0+/,'')===c.replace(/^0+/,''))||(/^\d{1,8}$/.test(c)&&String(+o.rg)===String(+c)); }); }
+// textos do coletor: para cliente de pallet, "caixa" vira "pallet"
+function dupTxt(t){ return String(t).replace(/da caixa/g,'do pallet').replace(/na caixa/g,'no pallet').replace(/outra caixa/g,'outro pallet').replace(/Outra caixa/g,'Outro pallet').replace(/Caixa errada/g,'Pallet errado').replace(/Caixa trocada/g,'Pallet trocado')
+  .replace(/uma caixa/g,'um pallet').replace(/\ba caixa\b/g,'o pallet').replace(/\bA caixa\b/g,'O pallet').replace(/(\S+) já foi separada/g,'$1 já foi separado').replace(/CAIXA/g,'PALLET').replace(/Caixa inteira/g,'Pallet inteiro').replace(/caixa inteira/g,'pallet inteiro')
+  .replace(/Caixa/g,'Pallet').replace(/caixa/g,'pallet').replace(/e os sacos para a mesa de conferência/g,'para o stage').replace(/Leve as pallets/g,'Leve os pallets').replace(/bipe-a:/g,'bipe-o:').replace(/não houver nenhuma/g,'não houver nenhum').replace(/(\d) pç/g,'$1 un'); }
 
 // ═══ v1.0.1284 · RECEBIMENTO POR CAIXA (CASCO) — QR → CUST P/N → RG → QR · ARMAZENAGEM RG → endereço ═══
 var _rec=null, _arm=null;
@@ -44814,8 +44837,8 @@ function coletorArmAbrir(){ _arm={passo:'rg',rg:null,info:null,msg:null,log:[]};
 function coletorArmRender(){
   var A=_arm, nb=function(v){return Number(v||0).toLocaleString('pt-BR');};
   var msg=A.msg?'<div style="padding:9px 10px;border-radius:10px;margin-bottom:10px;font-size:13px;font-weight:600;background:'+(A.msg.t==='erro'?'var(--red-bg)':'var(--green-bg)')+';color:'+(A.msg.t==='erro'?'var(--red-text)':'var(--green-text)')+'">'+ecomEsc(A.msg.x)+'</div>':'';
-  var card=A.info?'<div style="border:1.5px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px"><div style="font-size:11px;color:var(--text3)">RG '+ecomEsc(A.rg)+(A.info.endereco_codigo?' · hoje em '+ecomEsc(A.info.endereco_codigo):' · aguardando endereço')+'</div><div style="font-weight:800;font-size:15px">'+ecomEsc(A.info.sku||'')+' · '+nb(A.info.qtd)+' pç</div><div style="font-size:11px;color:var(--text3)">'+ecomEsc(A.info.descricao||'')+'</div></div>':'';
-  var ps=A.passo==='rg'?['Bipe o RG da caixa','etiqueta do RG','#1e3a8a']:['Bipe a etiqueta do endereço','onde você guardou a caixa','#059669'];
+  var card=A.info?'<div style="border:1.5px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px"><div style="font-size:11px;color:var(--text3)">RG '+ecomEsc(A.rg)+(A.info.endereco_codigo?' · hoje em '+ecomEsc(A.info.endereco_codigo):' · aguardando endereço')+'</div><div style="font-weight:800;font-size:15px">'+ecomEsc(A.info.sku||'')+' · '+nb(A.info.qtd)+(A.dup?' un':' pç')+'</div><div style="font-size:11px;color:var(--text3)">'+ecomEsc(A.info.descricao||'')+'</div>'+(A.rg2?'<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px"><div style="font-size:11px;color:var(--text3)">Em dupla com o RG '+ecomEsc(A.rg2)+'</div><div style="font-weight:800;font-size:15px">'+ecomEsc(A.info2.sku||'')+' · '+nb(A.info2.qtd)+' un</div></div>':'')+'</div>':'';
+  var ps=(A.dup&&A.passo==='end')?(A.rg2?['Bipe a etiqueta do endereço','onde você guardou a dupla','#059669']:['Bipe o 2º pallet da dupla ou o endereço','pallet simples: vá direto ao endereço','#059669']):A.passo==='rg'?['Bipe o RG da caixa','etiqueta do RG','#1e3a8a']:['Bipe a etiqueta do endereço','onde você guardou a caixa','#059669'];
   var btn='<button type="button" id="col-acao-btn" onclick="'+(coletorCamSuporta()?'coletorCamToggle(coletorScanCam)':'coletorDigitar()')+'" style="display:block;width:100%;padding:18px 10px;border:0;border-radius:16px;text-align:center;background:'+ps[2]+';color:#fff;cursor:pointer;margin-bottom:12px"><div style="font-size:16px;font-weight:800">'+ps[0]+'</div><div style="font-size:11px;opacity:.85">'+ps[1]+'</div></button>';
   var log=A.log.slice(0,8).map(function(x){return '<div style="font-size:12px;color:var(--text2);padding:3px 0">✓ RG '+ecomEsc(x.rg)+' → '+ecomEsc(x.endereco)+' · '+ecomEsc(x.sku||'')+'</div>';}).join('');
   window._colTeclado=(A.passo==='rg')?'numeric':'text';   // v1.0.1386
@@ -44830,14 +44853,31 @@ async function coletorArmBipe(raw){
   if(A.passo==='rg'){
     if(!recRgNum(raw,true)) return erro('Bipe o RG da caixa. Leitura recebida: "'+raw.slice(0,40)+'"');
     raw=recRgNum(raw,true);   // v1.0.1388 · v1.0.1401: RG curto
-    try{ var p=await dbSelect('wms_pallets','company_id=eq.'+company.id+'&rg=eq.'+raw+'&status=neq.morto&select=id,rg,endereco_codigo,status&limit=1'); p=(p||[])[0];
+    try{ var p=await dbSelect('wms_pallets','company_id=eq.'+company.id+'&rg=eq.'+raw+'&status=neq.morto&select=id,rg,endereco_codigo,status,depositante_id&limit=1'); p=(p||[])[0];
       if(!p) return erro('RG '+raw+' não encontrado.');
       var c=(await dbSelect('wms_pallet_conteudo','pallet_id=eq.'+p.id+'&select=sku,descricao,qtd_fiscal&limit=1')||[])[0]||{};
-      A.rg=raw; A.info={endereco_codigo:p.endereco_codigo,sku:c.sku,descricao:c.descricao,qtd:c.qtd_fiscal}; A.passo='end';
+      A.rg=raw; A.info={endereco_codigo:p.endereco_codigo,sku:c.sku,descricao:c.descricao,qtd:c.qtd_fiscal}; A.passo='end'; A.dep=p.depositante_id; A.rg2=null; A.info2=null; A.dup=wmsCliParam(p.depositante_id,'pallet_dupla')===true;   // v1.0.1562
       recLog({tela:'armazenar',passo:'arm_rg',lido:_lidoA,ok:true,resultado:'RG '+raw+(p.endereco_codigo?' (hoje em '+p.endereco_codigo+')':''),rg:raw,sku:c.sku||null,qtd:c.qtd_fiscal||null,pallet_id:p.id});   // v1.0.1395
       coletorArmRender();
     }catch(e){ erro(String(e.message||e)); }
     return;
+  }
+  // v1.0.1562: dupla — o 2º pallet é bipado antes do endereço e os dois são guardados juntos
+  if(A.dup&&!A.rg2&&/^(P-?)?\d{1,8}$/i.test(raw)&&recRgNum(raw,true)){
+    var _r2=recRgNum(raw,true); if(_r2===A.rg) return erro('Este é o mesmo pallet. Bipe o 2º pallet da dupla ou o endereço.');
+    try{ var p2=(await dbSelect('wms_pallets','company_id=eq.'+company.id+'&rg=eq.'+_r2+'&status=not.in.(morto,expedido)&select=id,rg,endereco_codigo,depositante_id&limit=1')||[])[0];
+      if(!p2) return erro('RG '+_r2+' não encontrado.');
+      if(p2.depositante_id!==A.dep) return erro('O RG '+_r2+' é de outro cliente: não forma dupla.');
+      var c2=(await dbSelect('wms_pallet_conteudo','pallet_id=eq.'+p2.id+'&select=sku,descricao,qtd_fiscal&limit=1')||[])[0]||{};
+      A.rg2=_r2; A.info2={sku:c2.sku,descricao:c2.descricao,qtd:c2.qtd_fiscal}; recLog({tela:'armazenar',passo:'arm_rg2',lido:_lidoA,ok:true,resultado:'dupla com RG '+A.rg,rg:_r2,sku:c2.sku||null}); return coletorArmRender();
+    }catch(e){ return erro(String(e.message||e)); }
+  }
+  if(A.dup&&A.rg2){
+    if(/^(P-?)?\d{4,8}$/i.test(raw)&&[A.rg,A.rg2].indexOf(recRgNum(raw,true))>=0) return erro('Os dois pallets já foram lidos. Bipe a etiqueta do endereço.');
+    try{ var rd=await dbRpc('wms_dupla_armazenar',{p_company:company.id,p_rg1:Number(A.rg),p_rg2:Number(A.rg2),p_endereco:raw,p_operador:coletorAutor()});
+      recLog({tela:'armazenar',passo:'arm_end',lido:_lidoA,ok:true,resultado:'dupla guardada em '+rd.endereco,rg:A.rg,sku:rd.sku||null});
+      A.log.unshift({rg:A.rg+' + '+A.rg2,endereco:rd.endereco,sku:rd.sku}); A.msg={t:'ok',x:'✓ Dupla '+A.rg+' + '+A.rg2+' guardada em '+rd.endereco}; A.passo='rg'; A.rg=null; A.rg2=null; A.info=null; A.info2=null; A.dup=false; return coletorArmRender();
+    }catch(e){ return erro(String(e.message||e)); }
   }
   var _outroRg=/^\d{6,7}$/.test(raw)?raw:null; if(_outroRg&&_outroRg!==A.rg) return erro('Isso é outro RG. Bipe a etiqueta do endereço (ou toque em ✕ para trocar de caixa).');
   try{ var r=await dbRpc('wms_armazenar_rg',{p_company:company.id,p_rg:Number(A.rg),p_endereco:raw,p_operador:coletorAutor()});
@@ -44850,7 +44890,7 @@ async function coletorSepRgAbrir(listaId){
   if(_colRg.listaId!==listaId){ _colRg={listaId:listaId,pal:{},cont:{},passo:null,msg:null}; coletorShow('Separar','coletorSepListas()','<div style="padding:30px;text-align:center;color:var(--text3)">Carregando caixas…</div>'); await colRgCarregar(listaId); }
   if(_sepDlg.listaId!==listaId) sepDlgReset(listaId);   // v1.0.1148: separação em diálogo
   _colScanHandler=function(code){sepDlgBipe(listaId,code);};
-  coletorShow('Separar','coletorSepListas()',coletorScanBox()+'<div id="col-rg-area">'+sepDlgArea(listaId)+'</div>');
+  coletorShow('Separar','coletorSepListas()',coletorScanBox()+'<div id="col-rg-area">'+sepDlgHtml(listaId)+'</div>');
   setTimeout(function(){var i=ge('col-scan');if(i)i.focus();},80);
 }
 function colRgRefresh(listaId){ var a=ge('col-rg-area'); if(a) a.innerHTML=colRgArea(listaId); var i=ge('col-scan'); if(i){i.value='';i.focus();} }
@@ -44917,6 +44957,7 @@ async function colRgTrocar(listaId,raw){
     var r=await dbSelect('wms_pallet_conteudo','company_id=eq.'+company.id+'&status=eq.ativo&controles=cs.'+encodeURIComponent(JSON.stringify({'RG anterior':c}))+'&select=id,pallet_id,sku,qtd_fiscal,controles').catch(function(){return [];});
     if((!r||!r.length)&&/^\d+$/.test(c)) r=await dbSelect('wms_pallet_conteudo','company_id=eq.'+company.id+'&status=eq.ativo&controles=cs.'+encodeURIComponent(JSON.stringify({'RG anterior':+c}))+'&select=id,pallet_id,sku,qtd_fiscal,controles').catch(function(){return [];});
     if((!r||!r.length)&&/^\d{1,6}$/.test(c)){ var ps=await dbSelect('wms_pallets','company_id=eq.'+company.id+'&rg=eq.'+(+c)+'&select=id').catch(function(){return [];}); if(ps&&ps[0]) r=await dbSelect('wms_pallet_conteudo','status=eq.ativo&pallet_id=eq.'+ps[0].id+'&select=id,pallet_id,sku,qtd_fiscal,controles').catch(function(){return [];}); }
+    if((!r||!r.length)&&dupLista(listaId)){ var _px=await dbSelect('wms_pallets','company_id=eq.'+company.id+'&depositante_id=eq.'+l.cliente_id+'&codigo_externo=eq.'+encodeURIComponent(cs[i])+'&status=not.in.(morto,expedido)&select=id').catch(function(){return [];}); if(_px&&_px[0]) r=await dbSelect('wms_pallet_conteudo','status=eq.ativo&pallet_id=eq.'+_px[0].id+'&select=id,pallet_id,sku,qtd_fiscal,controles').catch(function(){return [];}); }
     if(r&&r.length) achou=r; }
   if(!achou) return {erro:'Etiqueta '+raw+' não encontrada no estoque do VERUS.'};
   var ts=colRgTarefas(listaId).filter(function(t){return t.status!=='concluida'&&t.pallet_id&&t.reserva_id;});
@@ -44938,7 +44979,7 @@ async function colRgTrocar(listaId,raw){
   }catch(_eL){}
   try{ await wmsRpc('wms_trocar_empenho',{p_reserva_id:res,p_novo_pallet_id:cont.pallet_id}); }catch(e){ return {erro:String(e.message||e)}; }
   var pal=(await dbSelect('wms_pallets','id=eq.'+cont.pallet_id+'&select=id,rg,endereco_codigo,codigo_externo,depositante_id').catch(function(){return [];}))||[];
-  if(pal[0]) _colRg.pal[pal[0].id]=pal[0]; achou.forEach(function(c){_colRg.cont[c.id]=c;});
+  if(pal[0]){ _colRg.pal[pal[0].id]=pal[0]; if(dupLista(listaId)){ var _dn=((await dbSelect('wms_pallets','id=eq.'+pal[0].id+'&select=dupla_id'))||[])[0]; pal[0].dupla_id=_dn&&_dn.dupla_id; await dupCarregar([pal[0]]); } } achou.forEach(function(c){_colRg.cont[c.id]=c;});
   var antigo=null;
   colRgTarefas(listaId).filter(function(t){return t.reserva_id===res;}).forEach(function(t){ antigo=antigo||t.pallet_id; t.pallet_id=cont.pallet_id; if(pal[0]) t.endereco_origem=pal[0].endereco_codigo||t.endereco_origem; });
   // v1.0.1428: caixa nova com MAIS peças que a tarefa → a retirada deixa de ser caixa inteira (o checkout pedia o RG da caixa toda; CH-0082)
@@ -44993,7 +45034,7 @@ var SEP_DLG_RECONFIRMA_CAIXA=false;   // v1.0.1279: o RG é bipado UMA vez; os p
 var _sepDlg={listaId:null,endOk:null,tarefaId:null,cxOk:null,emMaos:null,msg:null,log:[],falta:false,visao:'dialogo'};
 function sepDlgKey(s){ return String(s==null?'':s).toUpperCase().replace(/[^0-9A-Z]/g,''); }
 function sepDlgEnd(t){ var p=_colRg.pal[t.pallet_id]||{}; return t.endereco_origem||p.endereco_codigo||'—'; }
-function sepDlgReset(listaId){ _sepDlg={listaId:listaId,endOk:null,tarefaId:null,cxOk:null,emMaos:null,msg:null,log:[],falta:false,visao:'dialogo'}; }
+function sepDlgReset(listaId){ _sepDlg={dup:null,listaId:listaId,endOk:null,tarefaId:null,cxOk:null,emMaos:null,msg:null,log:[],falta:false,visao:'dialogo'}; }
 // fila na ordem da rota: endereço (ordem natural), depois a caixa, depois a ordem da tarefa
 function sepDlgFila(listaId){
   return colRgTarefas(listaId).filter(function(t){ return t.status!=='concluida' && t.pallet_id && !t.houve_falta; })
@@ -45006,6 +45047,7 @@ function sepDlgFila(listaId){
 // MOTOR: próximo passo
 function sepDlgPasso(listaId){
   var fila=sepDlgFila(listaId);
+  if(_sepDlg.dup){ var _td=fila.find(function(x){return x.id===_sepDlg.dup.tarefaId;}); if(_td) return {tipo:_sepDlg.dup.fica?'dup_fim':'dup_fica',t:_td,end:sepDlgEnd(_td),par:_sepDlg.dup.par}; _sepDlg.dup=null; }   // v1.0.1562
   if(!fila.length) return {tipo:'fim'};
   // caixa já aberta (algum saco tirado) ou na mão do separador vem antes de qualquer outra
   var todas=colRgTarefas(listaId);
@@ -45015,9 +45057,10 @@ function sepDlgPasso(listaId){
   if(_sepDlg.endOk!==sepDlgKey(end) && t.pallet_id!==_sepDlg.emMaos){
     var aqui=fila.filter(function(x){return sepDlgKey(sepDlgEnd(x))===sepDlgKey(end);});
     var caixas=[...new Set(aqui.map(function(x){return x.pallet_id;}))].length;
-    return {tipo:'endereco',t:t,end:end,caixas:caixas};
+    var _pi=[...new Set(aqui.map(function(x){return x.pallet_id;}))], _j=_pi.filter(function(i){return dupModo(listaId,i)==='junto';}).length, _d=_pi.filter(function(i){return dupModo(listaId,i)==='desfaz';}).length;
+    return {tipo:'endereco',t:t,end:end,caixas:caixas,juntos:_j,desfaz:_d};
   }
-  if(t.tipo_volume==='pallet'||t.tipo_volume==='caixa') return {tipo:'caixa',t:t,end:end,inteira:true,fechada:t.tipo_volume==='caixa'};   // v1.0.1271: CAIXA fechada = só o RG
+  if(t.tipo_volume==='pallet'||t.tipo_volume==='caixa') return {tipo:'caixa',t:t,end:end,inteira:true,fechada:t.tipo_volume==='caixa',dup:dupModo(listaId,t.pallet_id),par:dupPar(t.pallet_id),parFeito:colRgTarefas(listaId).some(function(x){var o=dupPar(t.pallet_id);return o&&x.pallet_id===o.id&&x.status==='concluida';})};   // v1.0.1271: CAIXA fechada = só o RG
   var irm=colRgTarefas(listaId).filter(function(x){return x.reserva_id&&x.reserva_id===t.reserva_id;});
   var n=irm.filter(function(x){return x.status==='concluida';}).length+1;
   var ok=SEP_DLG_RECONFIRMA_CAIXA?_sepDlg.cxOk===t.id:_sepDlg.cxOk===t.pallet_id;
@@ -45026,13 +45069,19 @@ function sepDlgPasso(listaId){
 // MOTOR: instrução (tela e fala usam o mesmo texto-base)
 function sepDlgInstrucao(p){
   var t=p.t, nBR=function(v){return (+v||0).toLocaleString('pt-BR');};
+  if(p.tipo==='dup_fica') return {icone:'↧',titulo:'Desfaça a dupla · 2 de 3 · bipe o que FICA',destaque:dupNomePar(p.par),detalhe:'Este pallet fica em '+p.end+'. Você leva o '+colRgNome(t.pallet_id)+'.',acao:'Bipe o pallet que fica',cor:'#b45309',fala:'Agora bipe o pallet que fica, '+dupNomePar(p.par)};
+  if(p.tipo==='dup_fim') return {icone:'📍',titulo:'Desfaça a dupla · 3 de 3 · confirme o endereço',destaque:p.end,detalhe:'O '+dupNomePar(p.par)+' volta para o mesmo endereço, agora como pallet simples.',acao:'Bipe a etiqueta do endereço',cor:'#b45309',fala:'Bipe o endereço '+String(p.end).split(/[^0-9A-Za-z]+/).join(' ')};
   if(p.tipo==='endereco') return {icone:'📍',titulo:'Vá para o endereço',destaque:p.end,
-    detalhe:p.caixas>1?p.caixas+' caixas para pegar aqui':'1 caixa para pegar aqui',acao:'Bipe a etiqueta do endereço',cor:'var(--blue-text)',
+    detalhe:(p.juntos||p.desfaz)?[(p.caixas+(p.caixas>1?' pallets':' pallet')+' para pegar aqui'),(p.juntos>1?Math.floor(p.juntos/2)+(p.juntos>3?' duplas fechadas':' dupla fechada'):''),(p.desfaz?p.desfaz+(p.desfaz>1?' duplas':' dupla')+' para desfazer':'')].filter(Boolean).join(' · '):p.caixas>1?p.caixas+' caixas para pegar aqui':'1 caixa para pegar aqui',acao:'Bipe a etiqueta do endereço',cor:'var(--blue-text)',
     fala:'Endereço '+String(p.end).split(/[^0-9A-Za-z]+/).join(' ')};
   var cx=colRgNome(t.pallet_id), cont=Object.values(_colRg.cont).find(function(c){return c.pallet_id===t.pallet_id&&c.sku===t.sku;});
   if(p.tipo==='caixa' && p.fechada) return {icone:'📦',titulo:'Separe a caixa e bipe o RG',destaque:cx,
 detalhe:t.sku+' · '+String(t.descricao||'').slice(0,40)+' · '+nBR(t.quantidade)+' pç',acao:'Bipe o RG da caixa',cor:'#8b5cf6',
 fala:'Uma caixa fechada do R G '+cx+'. '+t.sku+', '+nBR(t.quantidade)+' peças'};
+if(p.tipo==='caixa' && p.dup==='junto') return {icone:'⧉',titulo:'Dupla fechada · leve os dois · bipe o '+(p.parFeito?'2º':'1º'),destaque:cx,
+    detalhe:t.sku+' · '+String(t.descricao||'').slice(0,40)+' · '+nBR(t.quantidade)+(p.parFeito?' · junto com o '+dupNomePar(p.par)+' ✓':' · o par é o '+dupNomePar(p.par)),acao:'Bipe o '+(p.parFeito?'2º':'1º')+' pallet da dupla',cor:'#1e3a8a',fala:'Dupla fechada. Bipe o pallet '+cx};
+if(p.tipo==='caixa' && p.dup==='desfaz') return {icone:'↥',titulo:'Desfaça a dupla · 1 de 3 · bipe o que você LEVA',destaque:cx,
+    detalhe:t.sku+' · '+String(t.descricao||'').slice(0,40)+' · '+nBR(t.quantidade)+' · o '+dupNomePar(p.par)+' fica no endereço',acao:'Bipe o pallet que você leva',cor:'#b45309',fala:'Desfaça a dupla. Leve só o pallet '+cx};
 if(p.tipo==='caixa') return {icone:'📦',titulo:p.inteira?'Separe a caixa e bipe o RG':'Bipe o RG da caixa',destaque:cx,
     detalhe:t.sku+' · '+String(t.descricao||'').slice(0,40)+(p.inteira?' · '+nBR(t.quantidade)+' pç':(cont?' · caixa com '+nBR(cont.qtd_fiscal)+' pç':'')),
     acao:'Bipe o RG da caixa',cor:p.inteira?'#8b5cf6':'#f59e0b',
@@ -45048,6 +45097,17 @@ async function sepDlgLer(listaId,raw){
   var p=sepDlgPasso(listaId); if(p.tipo==='fim') return;
   var t=p.t, nBR=function(v){return (+v||0).toLocaleString('pt-BR');};
   _sepDlg.msg=null;
+  if(p.tipo==='dup_fica'){
+    if(dupEh(p.par,raw)){ _sepDlg.dup.fica=true; sepDlgLog('Fica: pallet '+dupNomePar(p.par)); return; }
+    if(colRgAcha(raw)===t.pallet_id) return sepDlgAviso('erro','Este é o que você leva. Bipe o que fica: '+dupNomePar(p.par)+'.');
+    return sepDlgAviso('erro','Não é o par desta dupla: lido '+raw+'. Bipe o '+dupNomePar(p.par)+'.');
+  }
+  if(p.tipo==='dup_fim'){
+    if(sepDlgKey(raw)!==sepDlgKey(p.end)) return sepDlgAviso('erro','Endereço errado: lido '+raw+'. O pallet '+dupNomePar(p.par)+' fica em '+p.end+'.');
+    await dbRpc('wms_dupla_desfazer',{p_leva:t.pallet_id,p_fica:p.par.id,p_endereco:raw});
+    await colRgConcluir(listaId,t); delete _colRg.par[t.pallet_id]; delete _colRg.par[p.par.id]; _sepDlg.dup=null; _sepDlg.tarefaId=null; _sepDlg.emMaos=null;
+    sepDlgLog('Leva '+colRgNome(t.pallet_id)+' · dupla desfeita, '+dupNomePar(p.par)+' ficou em '+p.end); return;
+  }
   if(p.tipo==='endereco'){
     if(sepDlgKey(raw)===sepDlgKey(p.end)){ _sepDlg.endOk=sepDlgKey(p.end); sepDlgLog('Endereço '+p.end); return; }
     if(colRgAcha(raw)) return sepDlgAviso('erro','Primeiro confirme o endereço: bipe a etiqueta de '+p.end+'.');
@@ -45079,7 +45139,11 @@ async function sepDlgLer(listaId,raw){
       return r;
     }
     if(p.inteira){
-      await colRgConcluir(listaId,t); _sepDlg.tarefaId=null; _sepDlg.emMaos=null;
+      // v1.0.1562: sai só um da dupla — confere no banco se ela ainda está de pé e desfaz no endereço
+      if(dupLista(listaId)){ var _pa=_colRg.pal[t.pallet_id]; if(_pa&&_pa.dupla_id) await dupCarregar([_pa]); }
+      if(dupModo(listaId,t.pallet_id)==='desfaz'){ _sepDlg.dup={tarefaId:t.id,par:dupPar(t.pallet_id),fica:false}; _sepDlg.tarefaId=t.id; sepDlgLog('Leva: pallet '+colRgNome(palId)); return; }
+      var _px=dupModo(listaId,t.pallet_id)==='junto'?colRgTarefas(listaId).find(function(x){return x.pallet_id===dupPar(t.pallet_id).id&&x.status!=='concluida'&&(x.tipo_volume==='pallet'||x.tipo_volume==='caixa');}):null;
+      await colRgConcluir(listaId,t); _sepDlg.tarefaId=_px?_px.id:null; _sepDlg.emMaos=null;
       sepDlgLog('Caixa '+colRgNome(palId)+' · '+t.sku+' · '+nBR(t.quantidade)+' pç'); return;
     }
     _sepDlg.tarefaId=t.id; _sepDlg.emMaos=t.pallet_id; _sepDlg.cxOk=SEP_DLG_RECONFIRMA_CAIXA?t.id:t.pallet_id;
@@ -45145,6 +45209,7 @@ function sepDlgArea(listaId){
       +'<div style="font-family:monospace;font-size:32px;font-weight:900;margin:4px 0;color:var(--text);word-break:break-all">'+esc(ins.destaque)+'</div>'
       +'<div style="font-size:13px;color:var(--text3)">'+esc(ins.detalhe)+'</div>'
       +'<button type="button" id="col-acao-btn" onclick="'+(coletorCamSuporta()?'coletorCamToggle(coletorScanCam)':'coletorDigitar()')+'" style="display:block;width:100%;margin-top:12px;padding:18px 10px;border:0;border-radius:16px;text-align:center;background:'+(ins.cor||'#1e3a8a')+';color:#fff;cursor:pointer"><div style="font-size:24px;line-height:1">&#9783;</div><div style="font-size:16px;font-weight:800;margin-top:4px">'+esc(ins.acao)+'</div><div style="font-size:11px;opacity:.85">toque para abrir a câmera · o leitor bluetooth funciona direto</div></button>'
+      +((p.tipo==='dup_fica'||p.tipo==='dup_fim')?'<div style="text-align:center;margin-top:8px"><span onclick="_sepDlg.dup=null;_sepDlg.msg=null;sepDlgRender(&apos;'+listaId+'&apos;)" style="font-size:12.5px;color:var(--text3);text-decoration:underline;cursor:pointer">bipei errado · recomeçar este pallet</span></div>':'')
       +(p.tipo==='caixa'?'<div style="text-align:center;margin-top:8px"><span onclick="_sepDlg.falta=true;sepDlgRender(&apos;'+listaId+'&apos;)" style="font-size:12.5px;color:var(--text3);text-decoration:underline;cursor:pointer">não encontrei a caixa</span></div>':'')
       +'</div>';
   }
@@ -45152,7 +45217,8 @@ function sepDlgArea(listaId){
   h+='<div style="text-align:center;margin-top:12px"><span onclick="_sepDlg.visao=&apos;lista&apos;;sepDlgRender(&apos;'+listaId+'&apos;)" style="font-size:12.5px;color:var(--text3);text-decoration:underline;cursor:pointer">ver a lista completa</span></div>';
   return h;
 }
-function sepDlgRender(listaId){ var a=ge('col-rg-area'); if(a) a.innerHTML=sepDlgArea(listaId); var bb=ge('col-bigbtn'); if(bb){ bb.style.display=ge('col-acao-btn')?'none':'block'; } var i=ge('col-scan'); if(i){i.value='';try{i.focus({preventScroll:true});}catch(e){i.focus();}} }   // v1.0.1273
+function sepDlgHtml(listaId){ var h=sepDlgArea(listaId); return dupLista(listaId)?dupTxt(h):h; }   // v1.0.1562
+function sepDlgRender(listaId){ var a=ge('col-rg-area'); if(a) a.innerHTML=sepDlgHtml(listaId); var bb=ge('col-bigbtn'); if(bb){ bb.style.display=ge('col-acao-btn')?'none':'block'; } var i=ge('col-scan'); if(i){i.value='';try{i.focus({preventScroll:true});}catch(e){i.focus();}} }   // v1.0.1273
 async function sepDlgBipe(listaId,code){
   var raw=wmsLeituraLimpa(code); if(!raw) return;
   if(!antiRajada('wmsdlg:'+listaId,raw)) return;   // v1.0.1179
@@ -57365,6 +57431,16 @@ function wmsCliTabSaida(c){
         <div><div style="font-weight:600;font-size:12px">Baixa automática na portaria ao fechar o romaneio</div>
         <div style="font-size:10px;color:var(--text3)">Quando o romaneio é encerrado (com o prisma), o caminhão sai do pátio sozinho, com o horário do último bipe de embarque. Não precisa dar saída na portaria. O horário aparece para o cliente no portal.</div></div>
       </label>
+      <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:9px">
+        <input type="checkbox" id="wms-saida-fifo" ${wmsCliParam(c.id,'saida_fifo_entrada')===true?'checked':''} style="margin-top:2px">
+        <div><div style="font-weight:600;font-size:12px">Saída por validade ou, sem validade, pela data de entrada</div>
+        <div style="font-size:10px;color:var(--text3)">Vence primeiro, sai primeiro. Produto sem validade sai pela entrada mais antiga. Respeita o lote ou o pallet que o cliente pedir e, no empate, usa menos notas de remessa.</div></div>
+      </label>
+      <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:9px">
+        <input type="checkbox" id="wms-pallet-dupla" ${wmsCliParam(c.id,'pallet_dupla')===true?'checked':''} style="margin-top:2px">
+        <div><div style="font-weight:600;font-size:12px">Trabalha com pallets em dupla (dois sobrepostos)</div>
+        <div style="font-size:10px;color:var(--text3)">O coletor guarda e separa a dupla junta, com leitura de cada pallet. Se sair só um, orienta desfazer a dupla no próprio endereço.</div></div>
+      </label>
       <div style="margin-top:9px">
         <div style="font-weight:600;font-size:12px">Coligadas que compõem o faturamento mínimo</div>
         <div style="font-size:10px;color:var(--text3);margin-bottom:4px">O subtotal (antes dos impostos) da fatura da coligada no mesmo período entra como linha "só mínimo" nesta fatura. A coligada continua com a fatura própria. Ctrl+clique para escolher mais de uma.</div>
@@ -57539,6 +57615,11 @@ async function wmsSalvarParamCliente(clienteId){
     const et=document.querySelector('input[name="wms-exp-tipo"]:checked');
     if(et){ const cA=clientes.find(x=>x.id===clienteId)||{}; let pa=cA.parametros; if(typeof pa==='string'){ try{ pa=JSON.parse(pa); }catch(_e){ pa={}; } }
       dados.parametros=Object.assign({},pa||{},dados.parametros||{},{expedicao_fracionada:et.value==='fracionado'}); }
+  }
+  { // v1.0.1562: regra de saída por entrada e pallets em dupla
+    const sf=ge('wms-saida-fifo'), pd=ge('wms-pallet-dupla');
+    if(sf&&pd){ const cA=clientes.find(x=>x.id===clienteId)||{}; let pa=cA.parametros; if(typeof pa==='string'){ try{ pa=JSON.parse(pa); }catch(_e){ pa={}; } } pa=pa||{};
+      if(sf.checked||pd.checked||pa.saida_fifo_entrada!==undefined||pa.pallet_dupla!==undefined) dados.parametros=Object.assign({},pa,dados.parametros||{},{saida_fifo_entrada:sf.checked,pallet_dupla:pd.checked}); }
   }
   { // v1.0.1447: baixa automática na portaria ao fechar o romaneio (gatilho no banco)
     const se=ge('wms-saida-embarque');
