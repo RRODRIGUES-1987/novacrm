@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1570 | Gerado: 2026-12-29 13:08 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1571 | Gerado: 2026-12-29 13:20 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1570';
+const APP_VERSION='v1.0.1571';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -48676,8 +48676,17 @@ function _xmlText(node,tag){var e=node&&node.getElementsByTagName(tag)[0];return
 function _xmlLoteItem(det,dep){
   var r=det&&det.getElementsByTagName('rastro')[0], o={lote:'',data_fabricacao:'',validade:''};
   if(r){ o.lote=_xmlText(r,'nLote'); o.data_fabricacao=_xmlText(r,'dFab').slice(0,10); o.validade=_xmlText(r,'dVal').slice(0,10); }
-  if(!o.lote&&dep&&recParam(dep.id,'nf_lote_inf_adicional')){ var t=_xmlText(det,'infAdProd').replace(/\s+/g,' ').trim(); if(t&&t.length<=40) o.lote=t; }
+  if(!o.lote&&dep&&recParam(dep.id,'nf_lote_inf_adicional')){ var t=_xmlText(det,'infAdProd').replace(/\s+/g,' ').trim(); if(t&&t.length<=40) o.lote=_xmlLoteLimpo(t); }
   return o;
+}
+// v1.0.1571: a informação adicional do item costuma vir como "Lote 00772" ou "Lote: L004445 - VAL: 08/2029". O lote gravado é só o código
+// (o SAP recusa o texto com a palavra "Lote"). Se depois da limpeza não sobrar nada, fica o texto original.
+function _xmlLoteLimpo(t){
+  var o=String(t==null?'':t).replace(/\s+/g,' ').trim(); if(!o) return '';
+  var l=o.replace(/^lotes?(?:\s*[:.\-]+\s*|\s+)/i,'')
+         .replace(/(?:\s+|\s*[-\u2013|;,\/]\s*)(?:val(?:idade)?|venc(?:imento)?|fab(?:rica[c\u00e7][a\u00e3]o)?)\s*[:.]?\s*\d.*$/i,'')
+         .replace(/[\s\-\u2013|;,\/:.]+$/,'').trim();
+  return l||o;
 }
 function _xmlNItem(det,i){ var n=det.getAttribute('nItem'); if(!n){ var k=det.firstElementChild; while(k){ if((k.localName||k.nodeName)==='nItem'){ n=(k.textContent||'').trim(); break; } k=k.nextElementSibling; } } return n||String(i+1); }
 function _soDigitos(v){return (v||'').replace(/\D/g,'');}
@@ -73136,6 +73145,7 @@ async function ecomEmbParcialExec(){
     }
     // 3) fecha o romaneio pelo que efetivamente saiu
     await dbUpdate('ecom_romaneios',ctx.romId,Object.assign({status:'coletado',data_coleta_efetiva:iso},_ret)); if(r) Object.assign(r,{status:'coletado',data_coleta_efetiva:iso},_ret);
+    var _sb=await ecomRomSobrasAposFechar(ctx.romId,iso);   // v1.0.1571 (CH-0206)
     // 4) opcional: já cria o próximo romaneio com os que ficaram
     var novoNum=null;
     // v1.0.1450: romaneio automático — o que ficou volta sozinho para o romaneio aberto da transportadora (ou abre o próximo), marcado como não coletado
@@ -73161,11 +73171,48 @@ async function ecomEmbParcialExec(){
     var el=ge('ecom-body'); if(el) el.innerHTML=ecomPanelRomaneio();
     _colScanHandler=function(code){ ecomRomScan(code); };
     showToast(num+' fechado com '+ctx.vao.length+' volume(s) \u00b7 '+ctx.ficam.length+' n\u00e3o coletado(s)'
-      +(novoNum?(' \u00b7 '+novoNum+' criado'):'')+' \u2014 reimprima o '+num,'amber');
+      +(novoNum?(' \u00b7 '+novoNum+' criado'):'')+ecomRomSobrasTxt(_sb)+' \u2014 reimprima o '+num,'amber');
   }catch(e){
     if(btn){btn.disabled=false;btn.textContent='Tentar de novo';}
     if(errEl){errEl.style.display='block';errEl.textContent='Erro: '+(e.message||e);}
   }
+}
+// v1.0.1571 (CH-0206): pedido que entrou no romaneio enquanto ele era fechado (checkout rodando em outra bancada) ficava preso,
+// "romaneado", no romaneio já coletado. Depois de fechar, relê o romaneio no banco: o que foi bipado na saída vira carregado;
+// o que não foi volta para a fila de conferidos e, com romaneio automático, entra no romaneio aberto seguinte.
+async function ecomRomSobrasAposFechar(romId,iso){
+  var out={voltaram:0,carregados:0,novos:''};
+  try{
+    var sob=await dbSelect('ecom_pedidos','romaneio_id=eq.'+romId+'&status=eq.romaneado&select=id,lojista_id,transportadora,numero_interno')||[];
+    if(!sob.length) return out;
+    var bip={}, ids=sob.map(function(x){return x.id;});
+    for(var c0=0;c0<ids.length;c0+=80){
+      var cf=await dbSelect('ecom_embarque_conf','romaneio_id=eq.'+romId+'&pedido_id=in.('+ids.slice(c0,c0+80).join(',')+')&select=pedido_id')||[];
+      cf.forEach(function(c){ bip[c.pedido_id]=1; });
+    }
+    var nov={}, filtro='&romaneio_id=eq.'+romId+'&status=eq.romaneado';
+    for(var i=0;i<sob.length;i++){
+      var s=sob[i], m=(ecomPedidos||[]).find(function(x){return x.id===s.id;})||s;
+      if(bip[s.id]){
+        var u1=await sbFetch('PATCH','/rest/v1/ecom_pedidos?id=eq.'+s.id+filtro,{status:'carregado',data_expedicao:iso},tok);
+        if(u1.ok&&(u1.data||[]).length){ m.status='carregado'; m.data_expedicao=iso; out.carregados++; }
+        continue;
+      }
+      var u2=await sbFetch('PATCH','/rest/v1/ecom_pedidos?id=eq.'+s.id+filtro,{status:'conferido',romaneio_id:null},tok);
+      if(!u2.ok||!(u2.data||[]).length) continue;
+      m.status='conferido'; m.romaneio_id=null; out.voltaram++;
+      if(!m.lojista_id) m.lojista_id=s.lojista_id;
+      if(m.transportadora==null) m.transportadora=s.transportadora;
+      try{ var n=await ecomRomAuto(m); if(n) nov[n]=1; }catch(_a){}
+    }
+    out.novos=Object.keys(nov).join(', ');
+  }catch(e){ console.warn('[e-commerce] sobras do romaneio fechado',e); }
+  return out;
+}
+function ecomRomSobrasTxt(sb){
+  if(!sb||!(sb.voltaram||sb.carregados)) return '';
+  return (sb.voltaram?(' \u00b7 '+sb.voltaram+' pedido(s) entraram durante o fechamento e '+(sb.novos?('foram para o '+sb.novos):'voltaram para a fila de conferidos')):'')
+        +(sb.carregados?(' \u00b7 '+sb.carregados+' bipado(s) por outra bancada entraram como carregados'):'');
 }
 async function ecomRomConfirmar(romId){
   var r=ecomRomaneios.find(function(x){return x.id===romId;}); if(!r)return;
@@ -73188,11 +73235,12 @@ async function ecomRomConfirmar(romId){
     var iso=new Date().toISOString();
     for(var i=0;i<peds.length;i++){ await dbUpdate('ecom_pedidos',peds[i].id,{status:'carregado',data_expedicao:iso}); }
     await dbUpdate('ecom_romaneios',romId,Object.assign({status:'coletado',data_coleta_efetiva:iso},_ret)); Object.assign(r,{status:'coletado',data_coleta_efetiva:iso},_ret);
+    var _sb=await ecomRomSobrasAposFechar(romId,iso);   // v1.0.1571 (CH-0206)
     if(ecomRomFolhaNova(r,peds)) try{ ecomRomPDF(romId); }catch(_pf){}
     ecomCloseRomAbrir();
     _ecomLoaded=false; await ecomLoadAll(); var el=ge('ecom-body'); if(el) el.innerHTML=ecomPanelRomaneio();
     _colScanHandler=function(code){ ecomRomScan(code); }; setTimeout(function(){ var i=ge('col-scan'); if(i)i.focus(); },40);
-    showToast('Carregamento confirmado &middot; '+peds.length+' pedido(s) carregado(s)','green');
+    showToast('Carregamento confirmado &middot; '+peds.length+' pedido(s) carregado(s)'+ecomRomSobrasTxt(_sb),_sb&&_sb.voltaram?'amber':'green');
   }catch(e){ showToast('Erro ao confirmar: '+(e.message||e),'red'); }
 }
 // ═══ v1.0.1449 · FOLHA DE COLETA (uma folha, resumo por plataforma, uma assinatura) + RETIRADA AUTORIZADA ═══
