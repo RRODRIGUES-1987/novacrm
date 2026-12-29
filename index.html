@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1572 | Gerado: 2026-12-29 14:04 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1573 | Gerado: 2026-12-29 17:02 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1572';
+const APP_VERSION='v1.0.1573';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -42800,6 +42800,20 @@ async function wmsCxFn(body){
   var d=null; try{ d=await r.json(); }catch(_e){}
   return d||{ok:false,erro:'sem resposta da função dos Correios ('+r.status+')'};
 }
+// v1.0.1573 (CH-0212): os Correios recusaram o rótulo porque a pré-postagem venceu?
+function wmsCxCorreiosVenceu(b){ return /PPN-288|status igual a Expirad/i.test(String((b&&b.erro)||'')+' '+String((b&&b.resposta_correios)||'')); }
+// v1.0.1573 (CH-0212): histórico da pré-postagem vencida no pedido. Só grava se o pedido ainda está com a pré-postagem nova (filtro no update);
+//   se falhar, a etiqueta sai do mesmo jeito.
+async function wmsCxCorreiosGuardaVencida(p,velho,novo){
+  try{ var cur=await dbSelect('wms_pedidos','id=eq.'+p.id+'&select=parametros'), par=(cur&&cur[0]&&cur[0].parametros)||null; if(typeof par==='string'){ try{ par=JSON.parse(par); }catch(_e){ par=null; } }
+    if(!par||!par.correios||String(par.correios.id)!==String(novo.id)) return;
+    var lista=Array.isArray(par.correios_vencidas)?par.correios_vencidas.slice():[];
+    lista.push(Object.assign({},velho,{vencida_em:new Date().toISOString(),nova:novo.objeto}));
+    par=Object.assign({},par,{correios_vencidas:lista});
+    var r=await sbFetch('PATCH','/rest/v1/wms_pedidos?id=eq.'+p.id+'&parametros->correios->>id=eq.'+encodeURIComponent(String(novo.id)),{parametros:par},tok);
+    if(r&&r.ok&&Array.isArray(r.data)&&r.data.length) p._par=par;
+  }catch(e){ console.warn('[checkout WMS] pré-postagem vencida',e); }
+}
 // pré-postagem + rótulo. Repetir é seguro: se a pré-postagem já existe, a função devolve a mesma.
 async function wmsCxCorreios(p){
   var a=await wmsCxFn({acao:'prepostar',cliente_id:p.cliente_id,pedido_id:p.id});
@@ -42808,6 +42822,16 @@ async function wmsCxCorreios(p){
   if(a.simulacao) throw new Error(pend||'Correios em modo de simulação: falta habilitar na configuração do depositante');
   var c=a.correios||{}; if(!c.objeto) throw new Error('os Correios não devolveram o código de rastreio');
   var b=await wmsCxFn({acao:'rotulo',cliente_id:p.cliente_id,pedido_id:p.id});
+  // v1.0.1573 (CH-0212): pré-postagem VENCIDA nos Correios (PPN-288, status Expirado) em pedido que ainda não foi conferido — a etiqueta antiga
+  //   nunca foi impressa nem postada e o pedido ficava preso na bancada. Pede uma pré-postagem nova (rastreio novo), guarda a vencida em
+  //   parametros.correios_vencidas e busca o rótulo de novo. Pedido já conferido (reimpressão) não entra aqui: a caixa já tem etiqueta colada.
+  if((!b||b.ok!==true||!b.pdf_base64)&&wmsCxCorreiosVenceu(b)&&WMS_CX_ABERTO.indexOf(String(p.status||''))>=0){
+    var velho=c, a2=await wmsCxFn({acao:'prepostar',cliente_id:p.cliente_id,pedido_id:p.id,refazer:true});
+    var pend2=(a2&&a2.pendencias&&a2.pendencias.length)?a2.pendencias.join(' · '):'', novo=(a2&&a2.correios)||{};
+    if(!a2||a2.ok!==true||a2.simulacao||a2.ja||!novo.objeto||String(novo.id)===String(velho.id)) throw new Error('a etiqueta '+velho.objeto+' venceu nos Correios e a nova não foi criada: '+(pend2||(a2&&a2.erro)||'sem resposta'));
+    c=novo; await wmsCxCorreiosGuardaVencida(p,velho,novo);
+    b=await wmsCxFn({acao:'rotulo',cliente_id:p.cliente_id,pedido_id:p.id});
+  }
   if(!b||b.ok!==true||!b.pdf_base64) throw new Error('pré-postagem feita ('+c.objeto+'), mas o rótulo não veio: '+((b&&b.erro)||'sem resposta'));
   try{ await dbInsert('wms_pedido_docs',{company_id:company?.id,cliente_id:p.cliente_id,pedido_id:p.id,tipo:'etiqueta',rastreio:c.objeto,numero:String(c.servico||''),origem:'correios'}); }catch(_e){}
   return {objeto:String(c.objeto),servico:c.servico||'',pdf:b.pdf_base64,vols:Math.max(1,Number(c.volumes)||1)};   // v1.0.1459 (CH-0095): pedido em mais de uma caixa → a mesma etiqueta sai uma vez por caixa
