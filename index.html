@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1565 | Gerado: 2026-12-29 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1566 | Gerado: 2026-12-29 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1565';
+const APP_VERSION='v1.0.1566';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -72754,16 +72754,42 @@ async function ecomRomSitBanco(filtro){
   if(!r.ok||!Array.isArray(r.data)) throw new Error('Não foi possível conferir os pedidos cancelados. Verifique a conexão e tente de novo.');
   return r.data;
 }
+// v1.0.1566 (CH-0200): cancelado que JÁ foi bipado na saída (caixa misturada na carga, Mercado Envios) ganha a saída "Não achei: segue com a coleta",
+// que tira o pedido do romaneio, mantém cancelado e registra que a caixa viajou (lista para cobrar a devolução). Cancelado sem bipe de saída segue só com "Já retirei".
+function ecomRomCancDlg(html,podeSeguir){
+  return new Promise(function(res){
+    var o=document.createElement('div'); o.className='modal-overlay'; o.style.zIndex='9998'; o.style.alignItems='center';
+    o.innerHTML='<div class="modal" style="max-width:520px;width:94%"><div style="padding:20px"><div style="font-size:15px;font-weight:700">Pedido cancelado na carga</div>'
+      +'<div style="font-size:13px;color:var(--text2);margin-top:8px;line-height:1.5">'+html+'</div>'
+      +'<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap"><button class="btn" data-r="">Cancelar</button>'
+      +(podeSeguir?'<button class="btn" data-r="seguiu" style="color:#b45309;border-color:#b45309">Não achei: segue com a coleta</button>':'')
+      +'<button class="btn" data-r="retirei" style="background:#0A2540;color:#fff;border-color:#0A2540">Já retirei</button></div></div></div>';
+    o.addEventListener('click',function(e){ var b=e.target.closest('[data-r]'); if(b){ o.remove(); res(b.getAttribute('data-r')||null); } else if(e.target===o){ o.remove(); res(null); } });
+    document.body.appendChild(o);
+  });
+}
+function ecomRomCancLinha(p){ var _loc=[p.tracking?'envio <b>'+ecomEsc(p.tracking)+'</b>':'', ecomEsc(p.destinatario_nome||''), ecomEsc([p.cidade,p.uf].filter(Boolean).join('/'))].filter(Boolean).join(' · ');
+  return 'E-'+String(p.numero_interno||0).padStart(6,'0')+' ('+ecomEsc(p.numero_pedido||'')+')'+(_loc?' — '+_loc:''); }
+function ecomRomCancSeparar(romId,fora){ var ok=(ecomEmb&&ecomEmb.romId===romId&&ecomEmb.ok)||{}; return {bip:fora.filter(function(p){ return !!ok[p.id]; }), sem:fora.filter(function(p){ return !ok[p.id]; })}; }
 // Devolve os pedidos que podem embarcar, ou false se o usuário desistir. Cancelado sai do romaneio e continua cancelado.
 async function ecomRomSemCancelados(romId,peds){
   var canc={}; (await ecomRomSitBanco('romaneio_id=eq.'+romId+'&status=eq.cancelado')).forEach(function(x){ canc[x.id]=1; });
   var fora=peds.filter(function(p){ return canc[p.id]; }); if(!fora.length) return peds;
-  // v1.0.1564 (CH-0200): o aviso mostra também o código de envio da etiqueta e o destinatário, para achar a caixa na doca
-  var lista=fora.map(function(p){ var _loc=[p.tracking?'envio <b>'+ecomEsc(p.tracking)+'</b>':'', ecomEsc(p.destinatario_nome||''), ecomEsc([p.cidade,p.uf].filter(Boolean).join('/'))].filter(Boolean).join(' · ');
-    return 'E-'+String(p.numero_interno||0).padStart(6,'0')+' ('+ecomEsc(p.numero_pedido||'')+')'+(_loc?' — '+_loc:''); }).join('<br>');
-  if(!(await vConfirmar('Pedido cancelado na carga','<b>Retire do carregamento</b> '+fora.length+' volume(s) de pedido cancelado:<br>'+lista+'<br><br>Só continue depois de separar as caixas. Elas saem do romaneio e o pedido continua cancelado.','Já retirei'))) return false;
+  var g=ecomRomCancSeparar(romId,fora), seguiu={};
+  if(g.sem.length){
+    if((await ecomRomCancDlg('<b>Retire do carregamento</b> '+g.sem.length+' volume(s) de pedido cancelado:<br>'+g.sem.map(ecomRomCancLinha).join('<br>')+'<br><br>Só continue depois de separar as caixas. Elas saem do romaneio e o pedido continua cancelado.',false))!=='retirei') return false;
+  }
+  if(g.bip.length){
+    var r=await ecomRomCancDlg('<b>'+g.bip.length+' volume(s) de pedido cancelado</b> já bipado(s) na saída deste romaneio:<br>'+g.bip.map(ecomRomCancLinha).join('<br>')
+      +'<br><br><b>Já retirei</b>: a caixa foi separada e fica no armazém.<br><b>Não achei: segue com a coleta</b>: a caixa não foi localizada e vai viajar. O pedido sai do romaneio, continua cancelado e fica registrado para cobrar a devolução.',true);
+    if(!r) return false;
+    if(r==='seguiu') g.bip.forEach(function(p){ seguiu[p.id]=1; });
+  }
+  var _rr=(ecomRomaneios||[]).find(function(x){return x.id===romId;}), _rn='ROM-'+String((_rr&&_rr.numero)||0).padStart(4,'0');
   for(var i=0;i<fora.length;i++){ await dbUpdate('ecom_pedidos',fora[i].id,{romaneio_id:null}); fora[i].romaneio_id=null; fora[i].status='cancelado';
-    try{ await dbInsert('ecom_bips',{company_id:ecomCid(),pedido_id:fora[i].id,etapa:'cancelado_retirado',codigo_lido:'RETIRADO DO ROMANEIO (CANCELADO)',operador:ecomOper()}); }catch(_b){} }
+    try{ await dbInsert('ecom_bips',seguiu[fora[i].id]
+        ?{company_id:ecomCid(),pedido_id:fora[i].id,romaneio_id:romId,etapa:'cancelado_seguiu',codigo_lido:'CANCELADO SEGUIU COM A COLETA '+_rn+' (CAIXA NAO LOCALIZADA)',operador:ecomOper()}
+        :{company_id:ecomCid(),pedido_id:fora[i].id,etapa:'cancelado_retirado',codigo_lido:'RETIRADO DO ROMANEIO (CANCELADO)',operador:ecomOper()}); }catch(_b){} }
   await ecomRomRecontar(romId);
   return peds.filter(function(p){ return !canc[p.id]; });
 }
