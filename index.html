@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1569 | Gerado: 2026-12-29 12:35 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1570 | Gerado: 2026-12-29 13:08 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1569';
+const APP_VERSION='v1.0.1570';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -51000,6 +51000,25 @@ function wmsEntArmazBadge(x,st){
   if(!x.arm&&['conferido','enderecado','concluido'].indexOf(st)<0) return '';
   return '<span title="'+(x.tot-x.arm)+' RG(s) desta entrada ainda sem endereço: o saldo deles só fica disponível para os pedidos depois de armazenar." style="background:var(--amber-bg);color:var(--amber-text);'+est+'">\uD83D\uDCE6 '+(x.arm?'Armazenado '+x.arm+' de '+x.tot:'A armazenar \u00B7 '+x.tot+' RG'+(x.tot>1?'s':''))+'</span>';
 }
+// v1.0.1570 (CH-0208): número do romaneio de entrada (ROME) ao lado do ícone \uD83D\uDD17 na lista de Documentos de Entrada. Só leitura.
+var _entRomNum={}, _entRomBusca=false;
+function wmsEntRomNumero(romId){
+  if(!romId) return '';
+  var r=(Array.isArray(wmsRomaneios)?wmsRomaneios:[]).find(function(x){return x&&x.id===romId;});
+  if(r&&r.numero) return String(r.numero);
+  return _entRomNum[romId]||'';
+}
+function wmsEntRomCarregar(lista){
+  if(_entRomBusca) return;
+  var falta={}; (lista||[]).forEach(function(e){ if(e&&e.romaneio_id&&_entRomNum[e.romaneio_id]===undefined&&!wmsEntRomNumero(e.romaneio_id)) falta[e.romaneio_id]=1; });
+  var ids=Object.keys(falta).slice(0,80); if(!ids.length) return;
+  ids.forEach(function(id){ _entRomNum[id]=''; });   // marca como já pedido: não repete a busca
+  _entRomBusca=true;
+  dbSelect('wms_romaneios','id=in.('+ids.join(',')+')&select=id,numero').then(function(rows){
+    var achou=false; (rows||[]).forEach(function(r){ if(r&&r.id&&r.numero){ _entRomNum[r.id]=String(r.numero); achou=true; } });
+    _entRomBusca=false; if(achou&&curPage==='wms-entradas') render();
+  }).catch(function(){ _entRomBusca=false; });
+}
 function rWmsEntradas(){return wmsAbaBar()+rWmsEntradas_i();}
 function rWmsEntradas_i(){
   var cid=company?.id;
@@ -51024,13 +51043,15 @@ function rWmsEntradas_i(){
   var tpOpts=(temDev||_entFiltro.tipo)?'<select class="fi" style="width:auto" onchange="_entFiltro.tipo=this.value;render()"><option value="">Tipo: todos</option><option value="DEV" '+(_entFiltro.tipo==='DEV'?'selected':'')+'>Devolução</option><option value="normal" '+(_entFiltro.tipo==='normal'?'selected':'')+'>Entrada normal</option></select>':'';
   var devBdg=' <span title="Documento de devolução (Tipo de documento = DEV)" style="background:var(--amber-bg);color:var(--amber-text);border:1px solid var(--amber-text);padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:800;font-family:inherit;letter-spacing:.3px;white-space:nowrap">↩ DEVOLUÇÃO</span>';
   var _armz={}; try{ _armz=wmsEntArmazMapa(); }catch(_eA){}   // v1.0.1562 (CH-0196)
+  try{ wmsEntRomCarregar(lista); }catch(_eR){}   // v1.0.1570 (CH-0208)
   var linhas=lista.map(function(e){
     var nItens=(wmsEntradaItens||[]).filter(function(i){return i.entrada_id===e.id;}).length;
     var ck=_entSel[e.id]?'checked':'';
     var podeAgrupar=!e.romaneio_id;
+    var _romN=podeAgrupar?'':wmsEntRomNumero(e.romaneio_id);   // v1.0.1570 (CH-0208)
     return '<tr style="border-top:1px solid var(--border)">'
-      +'<td style="padding:9px 11px">'+(podeAgrupar?'<input type="checkbox" '+ck+' onclick="wmsEntToggleSel(\''+e.id+'\')">':'<span title="em romaneio" style="color:var(--text3)">\uD83D\uDD17</span>')+'</td>'
-      +'<td style="padding:9px 11px;font-weight:700;font-family:monospace;cursor:pointer" onclick="wmsEntradaAbrir(\''+e.id+'\')">#'+esc(e.numero_entrada||'—')+(e.tipo_documento==='DEV'?devBdg:'')+'</td>'
+      +'<td style="padding:9px 11px">'+(podeAgrupar?'<input type="checkbox" '+ck+' onclick="wmsEntToggleSel(\''+e.id+'\')">':'<span title="em romaneio'+(_romN?' '+esc(_romN):'')+'" style="color:var(--text3)">\uD83D\uDD17</span>')+'</td>'
+      +'<td style="padding:9px 11px;font-weight:700;font-family:monospace;cursor:pointer" onclick="wmsEntradaAbrir(\''+e.id+'\')">#'+esc(e.numero_entrada||'—')+(e.tipo_documento==='DEV'?devBdg:'')+(_romN?' <span title="Romaneio de entrada deste documento" style="font-size:10.5px;font-weight:600;color:var(--text3);white-space:nowrap">\uD83D\uDD17 '+esc(_romN)+'</span>':'')+'</td>'
       +'<td style="padding:9px 11px">'+esc(depNome(e.depositante_id))+'</td>'
       +'<td style="padding:9px 11px;font-size:13px;color:var(--text2)">'+esc(e.remetente||'—')+'</td>'
       +'<td style="padding:9px 11px;font-size:13px">'+esc(e.data_prevista||'—')+'</td>'
