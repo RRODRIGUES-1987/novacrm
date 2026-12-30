@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1574 | Gerado: 2026-12-29 17:05 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1575 | Gerado: 2026-12-30 12:05 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1574';
+const APP_VERSION='v1.0.1575';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -6753,11 +6753,22 @@ var crLisSel={};
 function crLisBaixavel(cp){ var st=crLisStatusDe(cp); return st==='areceber'||st==='apagar'||st==='vencido'; }   // v1.0.1209: "areceber" é o status em aberto
 function crLisToggle(id,on){ if(on) crLisSel[id]=1; else delete crLisSel[id]; crLisRender(); }
 function crLisToggleTodos(on){ crLisFiltrados().forEach(function(cp){ if(crLisBaixavel(cp)){ if(on) crLisSel[cp.id]=1; else delete crLisSel[cp.id]; } }); crLisRender(); }
+// v1.0.1575 (CH-0213): a retenção do ISS vale por operação da fatura — o cliente que retém pode ter operações que não retêm
+//   (clientes.parametros.cr_sem_retencao_operacoes = nomes de operação, igual a faturamento.tipo_operacao). Lista vazia = como antes.
+function crSemRetOps(cli){
+  var p=cli&&cli.parametros; if(typeof p==='string'){ try{ p=JSON.parse(p); }catch(_e){ p=null; } }
+  var l=p&&p.cr_sem_retencao_operacoes; return Array.isArray(l)?l.map(function(x){return String(x||'').replace(/\s+/g,' ').trim();}).filter(Boolean):[];
+}
+function crRetemImposto(cli,fat){
+  if(!(cli&&cli.cr_retem_imposto===true)) return false;
+  var op=String((fat&&fat.tipo_operacao)||'').replace(/\s+/g,' ').trim().toLowerCase(); if(!op) return true;
+  return !crSemRetOps(cli).some(function(x){return x.toLowerCase()===op;});
+}
 function crValorIntegral(cr){   // mesma regra da baixa de um título: cliente que retém imposto baixa pelo líquido (NF; ND não tem imposto)
   var cli=(clientes||[]).find(function(c){return c.id===cr.cliente_id;});
   var fat=cr.fatura_id?(faturamento||[]).find(function(f){return f.id===cr.fatura_id;}):null;
   var imp=(fat&&String(cr.documento_tipo||'nf')!=='nd')?Number(fat.iss_valor||0):0;   // v1.0.1250: a retenção na fonte é só do ISS
-  var retem=!!(cli&&cli.cr_retem_imposto===true&&imp>0);
+  var retem=!!(crRetemImposto(cli,fat)&&imp>0);   // v1.0.1575 (CH-0213)
   var bruto=Number(cr.valor||0);
   if(retem&&Number(cr.valor_retido||0)>0) return {valor:bruto,retido:null,liquido:true};   // v1.0.1526: título que já nasceu líquido não desconta o ISS de novo (mesma regra da baixa de um título, v1.0.1310)
   return retem?{valor:Math.round((bruto-imp)*100)/100,retido:imp,liquido:true}:{valor:bruto,retido:null,liquido:false};
@@ -31561,7 +31572,7 @@ function abrirBaixaCR(crId){
   const _cliB=(clientes||[]).find(c=>c.id===cr.cliente_id);
   const _fatB=cr.fatura_id?(faturamento||[]).find(f=>f.id===cr.fatura_id):null;
   const _impB=(_fatB&&String(cr.documento_tipo||'nf')!=='nd')?Number(_fatB.iss_valor||0):0;   // v1.0.1250: só ISS
-  const _retemB=!!(_cliB&&_cliB.cr_retem_imposto===true&&_impB>0);
+  const _retemB=!!(crRetemImposto(_cliB,_fatB)&&_impB>0);   // v1.0.1575 (CH-0213)
   const _jaLiqB=Number(cr.valor_retido||0)>0;   // v1.0.1310: título já nasceu líquido (v1.0.1285) — não desconta o ISS de novo
   const _liqB=_retemB?(_jaLiqB?Number(cr.valor||0):Math.round((Number(cr.valor||0)-_impB)*100)/100):null;
   const _compB=_retemB?['ISS retido '+fmtV(_fatB.iss_valor||0)]:[];   // v1.0.1250
@@ -31597,7 +31608,7 @@ async function confirmarBaixaCR(crId){
   const cliR=(clientes||[]).find(c=>c.id===cr.cliente_id);
   const fatR=cr.fatura_id?(faturamento||[]).find(f=>f.id===cr.fatura_id):null;
   const impR=(fatR&&String(cr.documento_tipo||'nf')!=='nd')?Number(fatR.iss_valor||0):0;   // ND nao tem imposto · v1.0.1250: retenção só do ISS
-  const retemR=!!(cliR&&cliR.cr_retem_imposto===true&&impR>0);
+  const retemR=!!(crRetemImposto(cliR,fatR)&&impR>0);   // v1.0.1575 (CH-0213)
   let valorRetido=null;
   // v1.0.1285: o título já nasce com o que o cliente paga (líquido quando ele retém o ISS, com o retido em valor_retido)
   const _retT=Number(cr.valor_retido||0), _tit=Number(cr.valor||0);
@@ -31847,7 +31858,7 @@ async function criarTitulosFatura(faturaId){
   // v1.0.1285: a FATURA é sempre valores + impostos; o TÍTULO é o que o cliente paga — se ele retém o ISS na fonte, a NF nasce líquida
   //            (o ISS retido fica registrado no título em valor_retido; a ND nunca tem imposto)
   const _cliT=(clientes||[]).find(c=>c.id===f.cliente_id), _issT=Math.round(Number(f.iss_valor||0)*100)/100;
-  if(_cliT&&_cliT.cr_retem_imposto===true&&_issT>0){
+  if(crRetemImposto(_cliT,f)&&_issT>0){   // v1.0.1575 (CH-0213): operação da fatura fora da retenção nasce no bruto
     const _nfs2=docs.filter(d=>d.tipo==='nf'), _somaNf=_nfs2.reduce((a,d)=>a+d.valor,0); let _resto=_issT;
     _nfs2.forEach(function(d,ix){ const r=ix===_nfs2.length-1?_resto:Math.round(_issT*d.valor/_somaNf*100)/100; _resto=Math.round((_resto-r)*100)/100; d.retido=r; d.valor=Math.round((d.valor-r)*100)/100; });
   }
@@ -57450,6 +57461,10 @@ function wmsCliTabSaida(c){
       <div style="font-size:11px;color:var(--text3)">A baixa do Contas a Receber espera o <b>líquido</b> (título − ISS destacado na NF) e registra a retenção.</div></div>
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="cr-retem-imposto" ${c.cr_retem_imposto===true?'checked':''} style="width:16px;height:16px;cursor:pointer"><span style="font-size:12px;color:var(--text2)">Sim</span></label>
     </div>
+    <div style="margin-top:6px;padding:9px 13px;background:var(--bg2);border-radius:9px">
+      <div style="font-size:11px;color:var(--text3);margin-bottom:5px">Operações que <b>não</b> retêm (o título nasce no bruto). Escreva o nome igual ao campo Operação da fatura; separe por ponto e vírgula. Vazio = todas as faturas retêm.</div>
+      <input class="fi" id="cr-sem-ret-ops" value="${crSemRetOps(c).join('; ').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" placeholder="ex.: Operação A; Operação B">
+    </div>
 
     <div style="font-weight:700;font-size:13px;margin:18px 0 4px;border-top:1px solid var(--border);padding-top:14px">Conferências</div>
     <div style="font-size:11px;color:var(--text3);margin-bottom:11px">Quais conferências este depositante exige no fluxo de saída.</div>
@@ -57718,6 +57733,12 @@ async function wmsSalvarParamCliente(clienteId){
     if(fz&&fz.erro){ showToast(fz.erro,'amber'); return; }
     if(fz){ const cF=clientes.find(x=>x.id===clienteId)||{}; let pz=cF.parametros; if(typeof pz==='string'){ try{ pz=JSON.parse(pz); }catch(_e){ pz={}; } }
       dados.parametros=Object.assign({},pz||{},dados.parametros||{},{fiscal:Object.assign({},(pz||{}).fiscal||{},fz)}); }
+  }
+  { // v1.0.1575 (CH-0213): operações do cliente que não retêm o ISS (só grava se o campo está na tela e há lista, ou já havia)
+    const so=ge('cr-sem-ret-ops');
+    if(so){ const cS=clientes.find(x=>x.id===clienteId)||{}; let ps=cS.parametros; if(typeof ps==='string'){ try{ ps=JSON.parse(ps); }catch(_e){ ps={}; } } ps=ps||{};
+      const lst=String(so.value||'').split(';').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean);
+      if(lst.length||ps.cr_sem_retencao_operacoes!==undefined) dados.parametros=Object.assign({},ps,dados.parametros||{},{cr_sem_retencao_operacoes:lst}); }
   }
   if(!Object.keys(dados).length){portClose();return;}
   portSaving();
