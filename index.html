@@ -1,4 +1,4 @@
-<!-- VERUS ERP v1.0.1575 | Gerado: 2026-12-30 12:05 UTC | Arquivo: index.html -->
+<!-- VERUS ERP v1.0.1576 | Gerado: 2026-12-30 20:03 UTC | Arquivo: index.html -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2078,7 +2078,7 @@ async function usrEquipeCarregar(){
       :'<div class="empty"><p>Ninguém com telas do seu módulo ainda.</p></div>';
   }catch(e){ box.innerHTML='<div style="color:var(--red-text);padding:12px">Erro ao carregar: '+usrEsc(e.message||e)+'</div>'; }
 }
-const APP_VERSION='v1.0.1575';
+const APP_VERSION='v1.0.1576';
 // v1.0.1553: no celular, o botão do chat some enquanto o menu (sidenav) estiver na tela embaixo dele
 (function(){
   var pend=false;
@@ -60397,7 +60397,7 @@ function endFSetDest(rgId){_end.t.f.destRg=(_end.t.f.destRg===rgId?'':rgId);if(c
 function endFSetQty(pid,v){_end.t.f.qty[pid]=v;}
 function endFToggleSel(pid){
   if(_end.t.f.sel[pid])delete _end.t.f.sel[pid];
-  else{_end.t.f.sel[pid]=1; if(_end.t.f.qty[pid]==null){var p=(wmsPallets||[]).find(function(x){return x.id===pid;});var l=p&&endFRgLine(p);if(l)_end.t.f.qty[pid]=Number(l.qtd_controle)||0;}}
+  else{_end.t.f.sel[pid]=1; if(_end.t.f.qty[pid]==null){var l=(wmsPalletConteudo||[]).find(function(x){return x.id===pid;});if(l)_end.t.f.qty[pid]=Number(l.qtd_controle)||0;}} // v1.0.1576 (CH-0220): a chave da seleção é a linha de saldo (RG + SKU), não o RG
   if(curPage==='wms-enderecamento')render();
 }
 // endereços com pallets vivos (origem do fracionado)
@@ -60413,8 +60413,11 @@ function endFOrigemRgs(){
 }
 // linha de conteúdo principal do RG (1ª ativa com saldo)
 function endFRgLine(p){
-  var its=(wmsPalletConteudo||[]).filter(function(i){return i.pallet_id===p.id&&i.status!=='baixado'&&i.status!=='zerado'&&(Number(i.qtd_controle)||0)>0;});
-  return its[0]||null;
+  return endFRgLines(p)[0]||null;
+}
+// v1.0.1576 (CH-0220): todas as linhas ativas com saldo do RG — RG com mais de um SKU mostrava só o primeiro na origem da unitização
+function endFRgLines(p){
+  return (wmsPalletConteudo||[]).filter(function(i){return i.pallet_id===p.id&&i.status!=='baixado'&&i.status!=='zerado'&&(Number(i.qtd_controle)||0)>0;});
 }
 // resolve a busca do destino: por RG ou por endereço → lista de RGs candidatos
 function endFDestResolve(){
@@ -60438,9 +60441,11 @@ async function endFConfirmar(){
   var moves=[];
   for(var i=0;i<sel.length;i++){
     var pid=sel[i];
-    if(pid===rgB.id){showToast('Origem e destino são o mesmo RG.','amber');return;}
-    var p=(wmsPallets||[]).find(function(x){return x.id===pid;});var line=p&&endFRgLine(p);
+    // v1.0.1576 (CH-0220): cada marcação é uma linha de saldo (RG + SKU)
+    var line=(wmsPalletConteudo||[]).find(function(x){return x.id===pid&&x.status!=='baixado'&&x.status!=='zerado'&&(Number(x.qtd_controle)||0)>0;});
+    var p=line&&(wmsPallets||[]).find(function(x){return x.id===line.pallet_id&&x.status!=='morto';});
     if(!p||!line)continue;
+    if(p.id===rgB.id){showToast('Origem e destino são o mesmo RG.','amber');return;}
     var avail=Number(line.qtd_controle)||0;
     var qv=Number(f.qty[pid]);if(!(qv>0))qv=avail;
     if(qv>avail){showToast('Qtd acima do disponível em '+wmsRgFmt(p.rg)+' ('+avail+').','amber');return;}
@@ -60456,7 +60461,7 @@ async function endFConfirmar(){
       if(!multi){showToast('RG destino é mono-SKU e o produto de '+wmsRgFmt(moves[m].p.rg)+' é diferente.','amber');return;}
     }
   }
-  if(!confirm('Unitizar '+moves.length+' RG(s) no RG '+wmsRgFmt(rgB.rg)+'? A origem que zerar será encerrada.'))return;
+  if(!confirm('Unitizar '+moves.length+' item(ns) no RG '+wmsRgFmt(rgB.rg)+'? A origem que zerar será encerrada.'))return;
   var cid=company?.id,agora=new Date().toISOString(),nUnit=0;
   for(var k=0;k<moves.length;k++){
     var mv=moves[k],fator=Number(mv.line.fator_conversao)||1,nCtrl=mv.q,nFisc=mv.q*fator;
@@ -60468,8 +60473,8 @@ async function endFConfirmar(){
         var nl=Array.isArray(novo)?novo[0]:novo;if(nl)rgBlines.push(nl);
       }
       var newCtrl=(Number(mv.line.qtd_controle)||0)-nCtrl,newFisc=(Number(mv.line.qtd_fiscal)||0)-nFisc;
-      if(newCtrl<=0.0000001)await dbUpdate('wms_pallet_conteudo',mv.line.id,{qtd_controle:0,qtd_fiscal:0,status:'zerado'});
-      else await dbUpdate('wms_pallet_conteudo',mv.line.id,{qtd_controle:newCtrl,qtd_fiscal:newFisc});
+      if(newCtrl<=0.0000001){await dbUpdate('wms_pallet_conteudo',mv.line.id,{qtd_controle:0,qtd_fiscal:0,status:'zerado'});mv.line.qtd_controle=0;mv.line.qtd_fiscal=0;mv.line.status='zerado';}
+      else{await dbUpdate('wms_pallet_conteudo',mv.line.id,{qtd_controle:newCtrl,qtd_fiscal:newFisc});mv.line.qtd_controle=newCtrl;mv.line.qtd_fiscal=newFisc;} // v1.0.1576 (CH-0220): espelha na memória, para o RG com 2 SKUs só encerrar quando o último saldo sair
       await wmsPalletEvento(mv.p.id,'unitizacao',{para_rg:rgB.rg,endereco_para:rgBend?rgBend.codigo:null,observacao:'Saíram '+nCtrl+' '+(mv.line.un_controle||'')+' → RG '+wmsRgFmt(rgB.rg),dados:{sku:mv.line.sku,qtd:nCtrl}});
       await wmsPalletEvento(rgB.id,'unitizacao',{de_rg:mv.p.rg,observacao:'Entraram '+nCtrl+' '+(mv.line.un_controle||'')+' ← RG '+wmsRgFmt(mv.p.rg),dados:{sku:mv.line.sku,qtd:nCtrl}});
       if(newCtrl<=0.0000001){
@@ -60497,15 +60502,20 @@ function rEndFracBody(){
   // ORIGEM: RGs com checkbox + SKU + disponível + qtd a mover
   var rgs=endFOrigemRgs();
   var origemRows=rgs.map(function(p){
-    var l=endFRgLine(p);var sku=l?(l.sku||'—'):'—';var disp=l?(Number(l.qtd_controle)||0):0;var un=l?(l.un_controle||''):'';
-    var on=!!_end.t.f.sel[p.id];var qv=(_end.t.f.qty[p.id]!=null?_end.t.f.qty[p.id]:disp);
+    // v1.0.1576 (CH-0220): uma linha por SKU/lote com saldo no RG (antes só a primeira aparecia)
+    var ls=endFRgLines(p);var nLs=ls.length;if(!nLs)ls=[null];
+    return ls.map(function(l){
+    var k=l?l.id:p.id;
+    var sku=l?(l.sku||'—'):'—';var disp=l?(Number(l.qtd_controle)||0):0;var un=l?(l.un_controle||''):'';
+    var on=!!_end.t.f.sel[k];var qv=(_end.t.f.qty[k]!=null?_end.t.f.qty[k]:disp);
     var noSaldo=!l||disp<=0||p.id===_end.t.f.destRg;
     return '<tr style="border-top:1px solid var(--border);'+(on?'background:var(--blue-bg);':'')+(noSaldo?'opacity:.5;':'')+'">'
-      +'<td style="padding:6px 10px"><input type="checkbox" '+(on?'checked':'')+' '+(noSaldo?'disabled':'')+' onclick="endFToggleSel(\''+p.id+'\')"></td>'
-      +'<td style="padding:6px 8px;font-family:monospace;font-weight:700;font-size:12px">'+wmsRgFmt(p.rg)+(p.id===_end.t.f.destRg?' <span style="font-size:9px;color:var(--amber-text)">destino</span>':'')+'</td>'
+      +'<td style="padding:6px 10px"><input type="checkbox" '+(on?'checked':'')+' '+(noSaldo?'disabled':'')+' onclick="endFToggleSel(\''+k+'\')"></td>'
+      +'<td style="padding:6px 8px;font-family:monospace;font-weight:700;font-size:12px">'+wmsRgFmt(p.rg)+(nLs>1?' <span style="font-size:9px;color:var(--amber-text);font-weight:400">'+nLs+' SKUs</span>':'')+(p.id===_end.t.f.destRg?' <span style="font-size:9px;color:var(--amber-text)">destino</span>':'')+'</td>'
       +'<td style="padding:6px 8px;font-size:12px">'+esc(sku)+wmsLoteDiv(l?[l]:[])+'</td>'
       +'<td style="padding:6px 8px;text-align:right;font-size:12px">'+disp+' '+esc(un)+'</td>'
-      +'<td style="padding:6px 10px;text-align:right"><input type="number" min="0" step="any" value="'+esc(qv)+'" '+(on&&!noSaldo?'':'disabled')+' onchange="endFSetQty(\''+p.id+'\',this.value)" style="width:70px;text-align:right;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)"></td></tr>';
+      +'<td style="padding:6px 10px;text-align:right"><input type="number" min="0" step="any" value="'+esc(qv)+'" '+(on&&!noSaldo?'':'disabled')+' onchange="endFSetQty(\''+k+'\',this.value)" style="width:70px;text-align:right;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)"></td></tr>';
+    }).join('');
   }).join('');
   var origem='<div style="flex:1 1 0;min-width:320px;border:1px solid var(--border);border-radius:12px;overflow:hidden">'
     +'<div style="min-height:78px;box-sizing:border-box;display:flex;align-items:center;padding:9px 12px;background:var(--bg2);border-bottom:1px solid var(--border)">'
@@ -60548,7 +60558,7 @@ function rEndFracBody(){
   var bar='';
   if(selN&&rgB){
     bar='<div style="margin-bottom:14px;border:1px solid var(--green-text);background:var(--green-bg);border-radius:12px;padding:11px 13px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">'
-      +'<span style="font-weight:600;font-size:13px;color:var(--green-text)">Unitizar '+selN+' RG(s) → '+wmsRgFmt(rgB.rg)+'</span>'
+      +'<span style="font-weight:600;font-size:13px;color:var(--green-text)">Unitizar '+selN+' item(ns) → '+wmsRgFmt(rgB.rg)+'</span>'
       +'<button class="btn btn-p" onclick="endFConfirmar()">Confirmar unitização</button></div>';
   }else{
     bar='<div style="margin-bottom:14px;border:1px dashed var(--border);border-radius:12px;padding:10px 13px;font-size:12px;color:var(--text3)">Marque os RGs de origem (e a quantidade) e escolha o RG de destino para unitizar.</div>';
